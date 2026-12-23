@@ -39,9 +39,9 @@ USAGE:
 
 [cl:~/shell-xmpp-client] $ ./xmpp.sh --generate-password
 Please enter your username: xmpp@delta64.com
-Please enter your password (will be visible): fakePassword
+Please enter your password: 
 AHhtcHBAZGVsdGE2NC5jb20AZmFrZVBhc3N3b3Jk
-[cl:~/shell-xmpp-client] $ printf "AHhtcHBAZGVsdGE2NC5jb20AZmFrZVBhc3N3b3Jk" > pass
+[cl:~/shell-xmpp-client] $ (umask 077; printf "AHhtcHBAZGVsdGE2NC5jb20AZmFrZVBhc3N3b3Jk" > pass)
 [cl:~/shell-xmpp-client] $ ./xmpp.sh --connect --jid xmpp@delta64.com --pass-file pass
 # Whenever you want to communicate with this xmpp instance you have to provide
 # the following sockets, either by passing the arguments --fifo_control and --fifo_reply

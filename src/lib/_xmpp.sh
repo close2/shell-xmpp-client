@@ -314,7 +314,9 @@ _xmpp() {
 	_process_input "STREAM:FEATURES"
 	
 	debug "=== Sending stream_auth ==="
-	_xmpp_p "$stream_auth"
+	# don't use _xmpp_p, the password must not be written to the debug file
+	debug "(authentication data hidden)"
+	_xmpp_p2 "$stream_auth"
 	
 	debug "=== Sending stream_start ==="
 	_xmpp_p "$stream_start"
