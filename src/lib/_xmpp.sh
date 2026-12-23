@@ -4,7 +4,8 @@
 # jid: example xmpp@delta64.com
 # login_pass: build it using printf '\0%s\0%s' "$username" "$password" | base64
 # resource: if not provided console is used
-# ncat: if not provided "ncat --ssl talk.google.com 5223" is used
+# ncat: command which connects stdin and stdout to the server
+#   use _xmpp_default_ncat to connect to the domain of the jid
 
 # interact by providing the following functions:
 #
@@ -14,6 +15,20 @@
 # send_msg to body
 # set_status status_text
 # disconnect
+
+# _xmpp_default_ncat jid
+#   Sets ncat to a command which connects to the domain of jid and verifies the certificate.
+#   (Without verification anybody between us and the server could read the password.)
+#   Returns 1 if jid doesn't have a valid domain.
+_xmpp_default_ncat() {
+	local domain="${1#*@}"
+	domain=${domain%%/*}
+	# ncat is executed by a shell
+	case "$domain" in
+		'' | -* | *[!A-Za-z0-9.-]*) return 1 ;;
+	esac
+	ncat="ncat --ssl-verify $domain 5223"
+}
 
 # _xmpp
 #   processes the incoming stream.

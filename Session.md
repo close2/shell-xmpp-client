@@ -5,9 +5,12 @@
 
 USAGE:
 * Start connection:
-	./xmpp.sh --connect --jid jid [--resource console] {--pass password | --pass-file file} [--ncat "ncat --ssl talk.google.com 5223"]
+	./xmpp.sh --connect --jid jid [--resource console] {--pass password | --pass-file file} [--ncat "ncat --ssl-verify example.org 5223"]
 	Example: ./xmpp.sh --connect --jid bot@gmail.com --pass-file ~/.gmail_password
 	  Possible optional arguments:
+	    --ncat: command which connects to the server.  Default is port 5223 of the jid's domain.
+	      Use --ssl-verify, otherwise the password might be sent to somebody else.  Add
+	      --ssl-trustfile file.pem if the certificate is not signed by a well-known authority
 	    --no-eval-output: don't output eval commands
 	    --fifo-loop, --fifo-reply, --fifo-control: specify names for fifos
 	    --debug-file: debug output will be appended to this file (stderr would be /dev/fd/2)

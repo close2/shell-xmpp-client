@@ -27,7 +27,8 @@ IFS="$nl"
 jid=
 login_pass=
 resource="console"
-ncat="ncat --ssl talk.google.com 5223"
+# if not provided: connect to the domain of the jid
+ncat=
 
 # Commands
 cmd_connect="connect"
@@ -55,9 +56,12 @@ arg_keep_fifos="keep-fifos"
 printUsage() {
 	echo "USAGE:"
 	echo "* Start connection:"
-	echo "	$0 --$cmd_connect --$arg_jid jid [--$arg_resource console] {--$arg_pass password | --$arg_pass_file file} [--$arg_ncat \"ncat --ssl talk.google.com 5223\"]"
+	echo "	$0 --$cmd_connect --$arg_jid jid [--$arg_resource console] {--$arg_pass password | --$arg_pass_file file} [--$arg_ncat \"ncat --ssl-verify example.org 5223\"]"
 	echo "	Example: $0 --$cmd_connect --$arg_jid bot@gmail.com --$arg_pass_file ~/.gmail_password"
 	echo "	  Possible optional arguments:"
+	echo "	    --$arg_ncat: command which connects to the server.  Default is port 5223 of the jid's domain."
+	echo "	      Use --ssl-verify, otherwise the password might be sent to somebody else.  Add"
+	echo "	      --ssl-trustfile file.pem if the certificate is not signed by a well-known authority"
 	echo "	    --$arg_no_eval_output: don't output eval commands"
 	echo "	    --$arg_fifo_loop, --$arg_fifo_reply, --$arg_fifo_control: specify names for fifos"
 	echo "	    --$arg_debug_file: debug output will be appended to this file (stderr would be /dev/fd/2)"
@@ -467,6 +471,10 @@ then
 	if [ "$login_pass" = "" ]
 	then
 		errorMessage="$errorMessage\npassword not provided"
+	fi
+	if [ "$jid" != "" ] && [ "$ncat" = "" ] && ! _xmpp_default_ncat "$jid"
+	then
+		errorMessage="$errorMessage\nno valid domain in jid, please provide --$arg_ncat"
 	fi
 	if [ "$errorMessage" != "" ]
 	then
