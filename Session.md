@@ -5,9 +5,12 @@
 
 USAGE:
 * Start connection:
-	./xmpp.sh --connect --jid jid [--resource console] {--pass password | --pass-file file} [--ncat "ncat --ssl talk.google.com 5223"]
+	./xmpp.sh --connect --jid jid [--resource console] {--pass password | --pass-file file} [--ncat "ncat --ssl-verify example.org 5223"]
 	Example: ./xmpp.sh --connect --jid bot@gmail.com --pass-file ~/.gmail_password
 	  Possible optional arguments:
+	    --ncat: command which connects to the server.  Default is port 5223 of the jid's domain.
+	      Use --ssl-verify, otherwise the password might be sent to somebody else.  Add
+	      --ssl-trustfile file.pem if the certificate is not signed by a well-known authority
 	    --no-eval-output: don't output eval commands
 	    --fifo-loop, --fifo-reply, --fifo-control: specify names for fifos
 	    --debug-file: debug output will be appended to this file (stderr would be /dev/fd/2)
@@ -39,9 +42,9 @@ USAGE:
 
 [cl:~/shell-xmpp-client] $ ./xmpp.sh --generate-password
 Please enter your username: xmpp@delta64.com
-Please enter your password (will be visible): fakePassword
+Please enter your password: 
 AHhtcHBAZGVsdGE2NC5jb20AZmFrZVBhc3N3b3Jk
-[cl:~/shell-xmpp-client] $ printf "AHhtcHBAZGVsdGE2NC5jb20AZmFrZVBhc3N3b3Jk" > pass
+[cl:~/shell-xmpp-client] $ (umask 077; printf "AHhtcHBAZGVsdGE2NC5jb20AZmFrZVBhc3N3b3Jk" > pass)
 [cl:~/shell-xmpp-client] $ ./xmpp.sh --connect --jid xmpp@delta64.com --pass-file pass
 # Whenever you want to communicate with this xmpp instance you have to provide
 # the following sockets, either by passing the arguments --fifo_control and --fifo_reply
@@ -65,13 +68,13 @@ export XMPP_SOCKET_LOOP
 [cl:~/shell-xmpp-client] $ ./xmpp.sh --msg-count
 0
 [cl:~/shell-xmpp-client] $ ./xmpp.sh --msg c@delta64.com "hi there"
-[cl:~/shell-xmpp-client] $ ./xmpp.sh -msg-count
+[cl:~/shell-xmpp-client] $ ./xmpp.sh --msg-count
 1
 [cl:~/shell-xmpp-client] $ ./xmpp.sh --next-msg
 c@delta64.com/gmail.CEFA6325
 hi shell-xmpp-client!
 [cl:~/shell-xmpp-client] $ ./xmpp.sh --msg c@delta64.com/gmail.CEFA6325 "hi there again"
-[cl:~/shell-xmpp-client] $ ./xmpp.sh -msg-count
+[cl:~/shell-xmpp-client] $ ./xmpp.sh --msg-count
 0
 [cl:~/shell-xmpp-client] $ ./xmpp.sh --next-msg
 c@delta64.com/gmail.CEFA6325

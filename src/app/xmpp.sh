@@ -1,23 +1,61 @@
 #!/bin/sh
 
-_XMPP="$(dirname $0)/_xmpp.sh"
+# We need some extensions which bash and busybox ash support, but for instance dash (/bin/sh of
+# debian and ubuntu) doesn't.
+if ! ( x=ab; [ "${x:1}" = b ] && [ $'a' = a ] && printf 'ab' | read -r -n1 x ) 2> /dev/null
+then
+	command -v bash > /dev/null 2>&1 && exec bash "$0" "$@"
+	echo "$0: please use bash or busybox ash" >&2
+	exit 1
+fi
+
+_XMPP="$(dirname "$0")/_xmpp.sh"
 control_mode_char="$(printf '\a')"
+
+# the fifos and the debug file contain private messages, nobody else may access them
+umask 077
 
 # get debug_file from arguments _or_ ENV
 # loop_fifo
 
-calledWith="$0 $*"
 debug() {
 	[ -z "$debug_file" ] || printf '%s\n' "$1" >> "$debug_file"
 }
 
-debug "Called with: $calledWith"
+# quote text: quote text if necessary, so that it can be pasted into a shell
+quoted=
+quote() {
+	quoted="$1"
+	case "$1" in
+		'' | *[!A-Za-z0-9_./@:=-]*) ;;
+		*) return ;;
+	esac
+	quoted="'$(printf '%s' "$1" | sed "s/'/'\\\\''/g")'"
+}
+
+# The command line without the password.  It is written to stdout and to the debug file.
+quote "$0"
+calledWith="$quoted"
+hide_next=
+for arg in "$@"
+do
+	if [ -n "$hide_next" ]
+	then
+		calledWith="$calledWith ***"
+	else
+		quote "$arg"
+		calledWith="$calledWith $quoted"
+	fi
+	hide_next=
+	[ "$arg" = "--pass" ] && hide_next=t
+done
 
 # first parse env-variables
 debug_file="$XMPP_DEBUG_FILE"
-fifo_control=${XMPP_SOCKET_CTRL:-"/tmp/xmpp.$$/fifo.control"}
-fifo_reply=${XMPP_SOCKET_REPLY:-"/tmp/xmpp.$$/fifo.reply"}
-fifo_loop=${XMPP_SOCKET_LOOP:-"/tmp/xmpp.$$/fifo.loop"}
+# (--connect creates a private directory for fifos without a name)
+fifo_control=$XMPP_SOCKET_CTRL
+fifo_reply=$XMPP_SOCKET_REPLY
+fifo_loop=$XMPP_SOCKET_LOOP
 
 # then set some variables we probably never change
 nl=$'\n'
@@ -27,7 +65,8 @@ IFS="$nl"
 jid=
 login_pass=
 resource="console"
-ncat="ncat --ssl talk.google.com 5223"
+# if not provided: connect to the domain of the jid
+ncat=
 
 # Commands
 cmd_connect="connect"
@@ -55,9 +94,13 @@ arg_keep_fifos="keep-fifos"
 printUsage() {
 	echo "USAGE:"
 	echo "* Start connection:"
-	echo "	$0 --$cmd_connect --$arg_jid jid [--$arg_resource console] {--$arg_pass password | --$arg_pass_file file} [--$arg_ncat \"ncat --ssl talk.google.com 5223\"]"
+	echo "	$0 --$cmd_connect --$arg_jid jid [--$arg_resource console] {--$arg_pass password | --$arg_pass_file file} [--$arg_ncat \"ncat --ssl-verify example.org 5223\"]"
 	echo "	Example: $0 --$cmd_connect --$arg_jid bot@gmail.com --$arg_pass_file ~/.gmail_password"
+	echo "	  Other local users can see --$arg_pass in the process list, prefer --$arg_pass_file"
 	echo "	  Possible optional arguments:"
+	echo "	    --$arg_ncat: command which connects to the server.  Default is port 5223 of the jid's domain."
+	echo "	      Use --ssl-verify, otherwise the password might be sent to somebody else.  Add"
+	echo "	      --ssl-trustfile file.pem if the certificate is not signed by a well-known authority"
 	echo "	    --$arg_no_eval_output: don't output eval commands"
 	echo "	    --$arg_fifo_loop, --$arg_fifo_reply, --$arg_fifo_control: specify names for fifos"
 	echo "	    --$arg_debug_file: debug output will be appended to this file (stderr would be /dev/fd/2)"
@@ -84,10 +127,23 @@ printUsage() {
 	echo "  $0 --$cmd_disconnect"
 	echo "* Generate password for either --$arg_pass or for --$arg_pass_file"
 	echo "	$0 --$cmd_gen_pass"
+	echo "	Example: (umask 077; $0 --$cmd_gen_pass > ~/.gmail_password)"
 	echo "* Print this help:"
 	echo "	$0 --help"
 	echo
 	echo
+}
+
+# throwError exit_code message
+throwError() {
+	# stdout is meant to be passed to eval
+	{
+		printf '%b\n' "$2"
+		echo
+		echo
+		printUsage
+	} >&2
+	exit "$1"
 }
 
 # then parse options and overwrite default values
@@ -96,11 +152,24 @@ argument1=
 argument2=
 output_eval="t"
 keep_fifos="f"
-while [ "$1" != "" ]
+while [ $# -gt 0 ]
 do
+	required=1
+	case "$1" in
+		"--$arg_pass_file" | "--$arg_pass" | "--$arg_jid" | "--$arg_resource" | "--$arg_ncat" | \
+		"--$arg_fifo_loop" | "--$arg_fifo_reply" | "--$arg_fifo_control" | "--$arg_debug_file" | \
+		"--$cmd_status")
+			required=2
+			;;
+		"--$cmd_message")
+			required=3
+			;;
+	esac
+	[ $# -ge "$required" ] || throwError 1 "$1: missing argument"
+
 	case "$1" in
 		"--$arg_pass_file")
-			login_pass="$(cat $2)"
+			login_pass="$(cat "$2")" || exit 1
 			shift 2
 			;;
 		"--$arg_pass")
@@ -184,19 +253,24 @@ do
 			shift 1
 			;;
 		*)
-			echo "$0: unparseable option $1"
-			printUsage
-			exit 1
+			throwError 1 "$0: unparseable option $1"
 			;;
 	esac
 done
 
-[ -z "$debug_file" ] || export XMPP_DEBUG_FILE=$debug_file
+if [ -n "$debug_file" ]
+then
+	export XMPP_DEBUG_FILE="$debug_file"
+	# the debug file contains private messages, don't let other users read it
+	# (it might also be a device like /dev/fd/2)
+	[ -e "$debug_file" ] || ( umask 077; : >> "$debug_file" )
+fi
+debug "Called with: $calledWith"
 
 
 # _xmpp
 #   processes the incoming stream.
-#   If it receives an \a character interrupts and switches to control-mode
+#   If it receives an \a character followed by '>' interrupts and switches to control-mode
 #   i.e. reads from control fifo, acts on command and then continues to process
 #   normal xmpp stream.
 #   In control mode _xmpp should never block and control
@@ -208,7 +282,7 @@ done
 #     used to inform _xmpp that a new command is waiting on the control_fifo.
 #   fifo_control:
 #     by writing 'message\nto\nthis\nis a multi-line message\n.\n' into this pipe and
-#     then sending a \a into the loop fifo _xmpp switches from message processing
+#     then sending a \a> into the loop fifo _xmpp switches from message processing
 #     to control mode where it processes the command.
 #     Every entity which might be longer than one line has to end with '.\n' (which will
 #     be discarded.  '..' on the beginning of a line will be replaced with '.'.
@@ -368,15 +442,15 @@ xmpp_control_mode() {
 . "$_XMPP"
 
 _start() {
-	local jid=$1
-	local resource=$2
-	local login_pass=$3
-	local ncat=$4
-	local fifo_loop=$5 local fifo_control=$6
-	local fifo_reply=$7
-	local output_eval=$8
-	local keep_fifos=$9
-	local calledWith=$10
+	local jid="$1"
+	local resource="$2"
+	local login_pass="$3"
+	local ncat="$4"
+	local fifo_loop="$5"
+	local fifo_control="$6"
+	local fifo_reply="$7"
+	local output_eval="$8"
+	local keep_fifos="$9"
 
 	debug "Starting xmpp-client with jid: $jid/$resource.  ncat is $ncat.  Fifos: loop: $fifo_loop, command: $fifo_control, reply: $fifo_reply"
 
@@ -385,7 +459,13 @@ _start() {
 	do
 		local fifo_dir=$(dirname "$fifo")
 		mkdir -p "$fifo_dir" 2> /dev/null > /dev/null
-		mkfifo "$fifo"
+		# (busybox mkfifo ignores umask, therefore -m)
+		# reuse fifos from a previous connection (--keep-fifos), but only our own
+		if ! { [ -p "$fifo" ] && [ -O "$fifo" ]; } && ! mkfifo -m 600 "$fifo"
+		then
+			echo "$0: could not create fifo $fifo" >&2
+			exit 1
+		fi
 	done
 	
 	on_exit() {
@@ -397,7 +477,7 @@ _start() {
 				debug "Deleting $fifo"
 				local fifo_dir=$(dirname "$fifo")
 				rm "$fifo"
-				rmdir -p "$fifo_dir" 2> /dev/null > /dev/null
+				rmdir "$fifo_dir" 2> /dev/null > /dev/null
 			done
 		fi
 	}
@@ -408,8 +488,8 @@ _start() {
 		exec 9<>"$fifo_reply"
 
 		trap on_exit exit
-		# after ncat closes (probably because disconnected) close fd 3 so that _xmpp will finish as well
-		_xmpp "$jid" "$login_pass" "$resource" <&3 | (sh -c "$ncat"; exec 3<&-) >&3
+		# after ncat closes (probably because disconnected) end the stream so that _xmpp will finish as well
+		_xmpp "$jid" "$login_pass" "$resource" <&3 | (sh -c "$ncat"; printf '</stream:stream>') >&3
 	) >/dev/null &
 	# disconnect stdout so that command substitution does not block
 
@@ -423,25 +503,19 @@ _start() {
 		echo "export XMPP_SOCKET_LOOP;"
 		echo "# Whenever you want to communicate with this xmpp instance you have to provide"
 		echo "# the following sockets, either by passing the arguments --$arg_fifo_loop, --$arg_fifo_reply and --$arg_fifo_control"
-		echo "# or by setting the ENV variables XMP_SOCKET_LOOP, XMPP_SOCKET_CTRL and XMPP_SOCKET_REPLY"
+		echo "# or by setting the ENV variables XMPP_SOCKET_LOOP, XMPP_SOCKET_CTRL and XMPP_SOCKET_REPLY"
 		echo "# Easiest way is to just copy paste and execute the next lines."
 		echo "# (You can automate this the next time using eval: "
-		echo -n '# eval `'; echo -n "$calledWith"; echo '`'
+		# every line has to be a comment, otherwise eval would execute it
+		printf 'eval "$(%s)"\n' "$calledWith" | sed 's/^/# /'
 		echo "# )"
 	fi
 }
 
-throwError() {
-	echo "$2"
-	echo
-	echo
-	printUsage
-	exit $1
-}
-
 switchToControlMode() {
 	debug "Sending control_mode_char to fifo_loop"
-	printf '%s' "$control_mode_char" > "$fifo_loop"
+	# _xmpp always reads until the next '>'
+	printf '%s>' "$control_mode_char" > "$fifo_loop"
 }
 
 
@@ -458,15 +532,38 @@ then
 	then
 		errorMessage="$errorMessage\npassword not provided"
 	fi
+	if [ "$jid" != "" ] && [ "$ncat" = "" ] && ! _xmpp_default_ncat "$jid"
+	then
+		errorMessage="$errorMessage\nno valid domain in jid, please provide --$arg_ncat"
+	fi
 	if [ "$errorMessage" != "" ]
 	then
 		throwError 1 "$errorMessage"
 	fi
 
+	if [ -z "$fifo_loop" ] || [ -z "$fifo_control" ] || [ -z "$fifo_reply" ]
+	then
+		# don't use a predictable name: another user could have created it already
+		private_dir=$(mktemp -d "${TMPDIR:-/tmp}/xmpp.XXXXXX") || exit 1
+		fifo_loop=${fifo_loop:-"$private_dir/fifo.loop"}
+		fifo_control=${fifo_control:-"$private_dir/fifo.control"}
+		fifo_reply=${fifo_reply:-"$private_dir/fifo.reply"}
+	fi
+
 	debug "Calling _start from $$"
-	_start "$jid" "$resource" "$login_pass" "$ncat" "$fifo_loop" "$fifo_control" "$fifo_reply" "$output_eval" "$keep_fifos" "$calledWith"
+	_start "$jid" "$resource" "$login_pass" "$ncat" "$fifo_loop" "$fifo_control" "$fifo_reply" "$output_eval" "$keep_fifos"
 fi
 
+
+case "$cmd" in
+	"$cmd_message" | "$cmd_status" | "$cmd_msg_count" | "$cmd_next_msg" | "$cmd_disconnect")
+		if ! [ -p "$fifo_loop" ] || ! [ -p "$fifo_control" ] || ! [ -p "$fifo_reply" ]
+		then
+			echo "$0: not connected" >&2
+			exit 4
+		fi
+		;;
+esac
 
 if [ "$cmd" = "$cmd_message" ]
 then
@@ -536,7 +633,12 @@ then
 	while true
 	do
 		debug "read from reply (msg) ($$)"
-		read -r line < "$fifo_reply"
+		if ! read -r line < "$fifo_reply"
+		then
+			trap - EXIT
+			echo "$0: connection lost" >&2
+			exit 4
+		fi
 		if [ "$line" = "." ]
 		then
 			break
@@ -553,11 +655,24 @@ fi
 
 if [ "$cmd" = "$cmd_gen_pass" ]
 then
-	echo -n "Please enter your username: "
-	read username
-	echo -n "Please enter your password (will be visible): "
-	read password
-	printf '\0%s\0%s' "$username" "$password" | base64
+	# prompts go to stderr, so that the output can be redirected to a file
+	printf '%s' "Please enter your username: " >&2
+	read -r username
+	printf '%s' "Please enter your password: " >&2
+	if [ -t 0 ] && stty -echo 2> /dev/null
+	then
+		trap 'stty echo' EXIT
+		trap 'exit 1' INT TERM
+		read -r password
+		stty echo
+		trap - EXIT INT TERM
+		echo >&2
+	else
+		read -r password
+	fi
+	# base64 wraps long lines
+	printf '\0%s\0%s' "$username" "$password" | base64 | tr -d '\n'
+	echo
 fi
 
 if [ "$cmd" = "$cmd_disconnect" ]
@@ -568,6 +683,6 @@ fi
 
 if [ "$cmd" = "" ]
 then
-	throwError -1 ""
+	throwError 1 "no command given"
 fi
 
