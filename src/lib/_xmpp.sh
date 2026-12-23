@@ -4,6 +4,8 @@
 # jid: example xmpp@delta64.com
 # login_pass: build it using printf '\0%s\0%s' "$username" "$password" | base64
 # resource: if not provided console is used
+# keep_alive: send a ping after this number of seconds, exit if there is no answer until the next one.
+#   If not provided 60 is used, 0 disables it
 # ncat: command which connects stdin and stdout to the server
 #   use _xmpp_default_ncat to connect to the domain of the jid
 
@@ -31,6 +33,42 @@ _xmpp_default_ncat() {
 	ncat="ncat --ssl-verify $domain 5223"
 }
 
+# _xmpp_run
+#   Connects, runs _xmpp and returns when the connection has ended.
+#   Uses the variables jid, login_pass, resource, ncat and keep_alive (seconds, 0 to disable).
+#   File descriptor 3 must be the loop-fifo opened for reading and writing, 5 the loop-fifo opened
+#   only for writing.  (This way SIGPIPE stops everybody who still writes after we have exited.)
+_xmpp_run() {
+	local ret=0
+	local ticker=
+	local output_dir=
+	# The output is sent through a fifo, because a shell waits for all programs of a pipe.  If the
+	# connection is dead, ncat doesn't exit until the kernel gives up, which might take 15 minutes.
+	output_dir=$(mktemp -d "${TMPDIR:-/tmp}/xmpp.XXXXXX") || return 1
+	mkfifo -m 600 "$output_dir/fifo" || return 1
+
+	# These programs might live longer than we do: close all fifos they don't need.  (9 is opened
+	# by the app version to tell waiting commands that we still exist.)
+	# After ncat has exited end the stream, so that _xmpp exits as well.
+	(sh -c "$ncat"; printf '</stream:stream>') < "$output_dir/fifo" >&5 3<&- 5>&- 9>&- &
+	# this waits until the fifo was opened for reading
+	exec 4> "$output_dir/fifo"
+	rm "$output_dir/fifo"
+	rmdir "$output_dir"
+
+	if [ "${keep_alive:=60}" -gt 0 ]
+	then
+		(while sleep "$keep_alive"; do printf '\005>'; done) >&5 2> /dev/null 3<&- 4>&- 5>&- 9>&- &
+		ticker=$!
+	fi
+
+	(_xmpp "$jid" "$login_pass" "$resource") <&3 >&4 4>&- 5>&-
+	ret=$?
+	exec 4>&-
+	[ -z "$ticker" ] || kill "$ticker" 2> /dev/null
+	return "$ret"
+}
+
 # _xmpp
 #   processes the incoming stream.
 #   If it receives an \a character followed by '>' interrupts and switches to control-mode by calling xmpp_control_mode function
@@ -51,11 +89,14 @@ _xmpp() {
 	# this is the character which must be inserted in the loop fifo in order to enter control_mode.
 	# It has to be followed by '>', because we always read until the next '>'.
 	local control_mode_char="$(printf '\a')"
+	# the same for keep-alives, sent by _xmpp_run
+	local keep_alive_char="$(printf '\005')"
 
 	# commands we send to the xmpp server:
 	local login_domain="${jid#*@}"
 	login_domain=${login_domain%%/*}
 	local stream_presence='<presence/>'
+	local stream_ping='<iq type="get" id="ping"><ping xmlns="urn:xmpp:ping"/></iq>'
 	local stream_iq_error='<iq type="error" id="%s"%s><error type="cancel"><service-unavailable xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>'
 	local stream_status='<presence><status>%s</status></presence>'
 	local stream_send_msg='<message to="%s" type="chat"><body>%s</body></message>'
@@ -90,6 +131,27 @@ _xmpp() {
 		unescaped=$(_xmpp_p2 "$input" | sed -e 's#\&quot;#"#g' -e "s#\\&apos;#'#g" -e 's#\&lt;#<#g' -e 's#\&gt;#>#g' -e 's#\&amp;#\&#g')
 	}
 	
+	# A lost connection isn't necessarily reported by the kernel.  Therefore send a ping (XEP-0199)
+	# in every interval and give up if the server hasn't sent anything until the next one.
+	#
+	# (A background process triggers this and not »read -t«, which in ash discards what was already
+	# read.  The time is needed because intervals queue up while we are busy.)
+	local logged_in=
+	local waiting_since=
+	_xmpp_keep_alive() {
+		local now=$(date +%s)
+		if [ -n "$waiting_since" ] && [ $((now - waiting_since)) -ge "$keep_alive" ]
+		then
+			echo "xmpp: the server doesn't answer, giving up" >&2
+			return 1
+		fi
+		# still waiting (but don't wait forever if the clock was changed)
+		[ -n "$waiting_since" ] && [ "$now" -ge "$waiting_since" ] && return 0
+		waiting_since=$now
+		# requests are not allowed during login, but the server has to send something anyway
+		[ -z "$logged_in" ] || _xmpp_p "$stream_ping"
+	}
+
 	# reads up to and including the next '>' into result
 	#   0: data received / available
 	#   100: _xmpp_control told us to disconnect
@@ -115,7 +177,15 @@ _xmpp() {
 						return 100
 					fi
 					;;
+				*"$keep_alive_char")
+					chunk=${chunk%"$keep_alive_char"}
+					result="$result$chunk"
+					# part of a large stanza or whitespace
+					[ -z "$chunk" ] || waiting_since=
+					_xmpp_keep_alive || return 101
+					;;
 				*)
+					waiting_since=
 					result="$result$chunk>"
 					return 0
 					;;
@@ -464,6 +534,7 @@ _xmpp() {
 	[ "$attribute" != "error" ] || _xmpp_fail "could not bind the resource"
 	
 	_xmpp_p "$stream_presence"
+	logged_in=t
 
 	_process_input
 	disconnect 2

@@ -13,6 +13,8 @@ USAGE:
 	      --ssl-trustfile file.pem if the certificate is not signed by a well-known authority
 	    --no-eval-output: don't output eval commands
 	    --fifo-loop, --fifo-reply, --fifo-control: specify names for fifos
+	    --keep-alive: send a ping after this number of seconds and exit if the server hasn't
+	      answered until the next one.  Default is 60, 0 disables it
 	    --debug-file: debug output will be appended to this file (stderr would be /dev/fd/2)
 * Get number of messages waiting for retrieval:
 	./xmpp.sh --msg-count

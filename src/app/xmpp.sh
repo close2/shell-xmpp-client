@@ -65,6 +65,7 @@ IFS="$nl"
 jid=
 login_pass=
 resource="console"
+keep_alive=60
 # if not provided: connect to the domain of the jid
 ncat=
 
@@ -89,6 +90,7 @@ arg_fifo_control="fifo-control"
 arg_no_eval_output="no-eval-output"
 arg_debug_file="debug-file"
 arg_keep_fifos="keep-fifos"
+arg_keep_alive="keep-alive"
 
 # printUsage
 printUsage() {
@@ -104,6 +106,8 @@ printUsage() {
 	echo "	    --$arg_no_eval_output: don't output eval commands"
 	echo "	    --$arg_fifo_loop, --$arg_fifo_reply, --$arg_fifo_control: specify names for fifos"
 	echo "	    --$arg_debug_file: debug output will be appended to this file (stderr would be /dev/fd/2)"
+	echo "	    --$arg_keep_alive: send a ping after this number of seconds and exit if the server hasn't"
+	echo "	      answered until the next one.  Default is 60, 0 disables it"
 	echo "	    --$arg_keep_fifos: don't delete fifos after disconnection"
 	echo "* Get number of messages waiting for retrieval:"
 	echo "	$0 --$cmd_msg_count"
@@ -158,6 +162,7 @@ do
 	case "$1" in
 		"--$arg_pass_file" | "--$arg_pass" | "--$arg_jid" | "--$arg_resource" | "--$arg_ncat" | \
 		"--$arg_fifo_loop" | "--$arg_fifo_reply" | "--$arg_fifo_control" | "--$arg_debug_file" | \
+		"--$arg_keep_alive" | \
 		"--$cmd_status")
 			required=2
 			;;
@@ -198,6 +203,13 @@ do
 			;;
 		"--$arg_fifo_control")
 			fifo_control="$2"
+			shift 2
+			;;
+		"--$arg_keep_alive")
+			keep_alive="$2"
+			case "$keep_alive" in
+				'' | *[!0-9]*) throwError 1 "--$arg_keep_alive: not a number of seconds" ;;
+			esac
 			shift 2
 			;;
 		"--$arg_no_eval_output")
@@ -487,11 +499,11 @@ _start() {
 	# this goes into background and will stay alive
 	(
 		exec 3<>"$fifo_loop"
+		exec 5>"$fifo_loop"
 		exec 9<>"$fifo_reply"
 
-		trap on_exit exit
-		# after ncat closes (probably because disconnected) end the stream so that _xmpp will finish as well
-		_xmpp "$jid" "$login_pass" "$resource" <&3 | (sh -c "$ncat"; printf '</stream:stream>') >&3
+		trap on_exit EXIT
+		_xmpp_run
 	) >/dev/null &
 	# disconnect stdout so that command substitution does not block
 
