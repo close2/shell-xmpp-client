@@ -1,6 +1,15 @@
 #!/bin/sh
 
-_XMPP="$(dirname $0)/_xmpp.sh"
+# We need some extensions which bash and busybox ash support, but for instance dash (/bin/sh of
+# debian and ubuntu) doesn't.
+if ! ( x=ab; [ "${x:1}" = b ] && [ $'a' = a ] && printf 'ab' | read -r -n1 x ) 2> /dev/null
+then
+	command -v bash > /dev/null 2>&1 && exec bash "$0" "$@"
+	echo "$0: please use bash or busybox ash" >&2
+	exit 1
+fi
+
+_XMPP="$(dirname "$0")/_xmpp.sh"
 control_mode_char="$(printf '\a')"
 
 # the fifos and the debug file contain private messages, nobody else may access them
@@ -125,17 +134,42 @@ printUsage() {
 	echo
 }
 
+# throwError exit_code message
+throwError() {
+	# stdout is meant to be passed to eval
+	{
+		printf '%b\n' "$2"
+		echo
+		echo
+		printUsage
+	} >&2
+	exit "$1"
+}
+
 # then parse options and overwrite default values
 cmd=
 argument1=
 argument2=
 output_eval="t"
 keep_fifos="f"
-while [ "$1" != "" ]
+while [ $# -gt 0 ]
 do
+	required=1
+	case "$1" in
+		"--$arg_pass_file" | "--$arg_pass" | "--$arg_jid" | "--$arg_resource" | "--$arg_ncat" | \
+		"--$arg_fifo_loop" | "--$arg_fifo_reply" | "--$arg_fifo_control" | "--$arg_debug_file" | \
+		"--$cmd_status")
+			required=2
+			;;
+		"--$cmd_message")
+			required=3
+			;;
+	esac
+	[ $# -ge "$required" ] || throwError 1 "$1: missing argument"
+
 	case "$1" in
 		"--$arg_pass_file")
-			login_pass="$(cat $2)"
+			login_pass="$(cat "$2")" || exit 1
 			shift 2
 			;;
 		"--$arg_pass")
@@ -219,9 +253,7 @@ do
 			shift 1
 			;;
 		*)
-			echo "$0: unparseable option $1"
-			printUsage
-			exit 1
+			throwError 1 "$0: unparseable option $1"
 			;;
 	esac
 done
@@ -480,14 +512,6 @@ _start() {
 	fi
 }
 
-throwError() {
-	echo "$2"
-	echo
-	echo
-	printUsage
-	exit $1
-}
-
 switchToControlMode() {
 	debug "Sending control_mode_char to fifo_loop"
 	printf '%s' "$control_mode_char" > "$fifo_loop"
@@ -643,6 +667,6 @@ fi
 
 if [ "$cmd" = "" ]
 then
-	throwError -1 ""
+	throwError 1 "no command given"
 fi
 

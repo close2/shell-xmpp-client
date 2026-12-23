@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shell: ["bash", "busybox sh"]
+        shell: ["bash", "busybox sh", "dash"]
     steps:
       - uses: actions/checkout@v7
         with:
