@@ -9,7 +9,7 @@ IFS="$nl"
 
 # start xmpp
 unset XMPP_SOCKET_LOOP ; unset XMPP_SOCKET_CTRL ; unset XMPP_SOCKET_REPLY
-eval `$XMPP --connect --jid "$JID" --pass-file "$PASS_FILE" --debug-file /tmp/xmpp-debug`
+eval "$($XMPP --connect --jid "$JID" --pass-file "$PASS_FILE" --debug-file /tmp/xmpp-debug)"
 
 declare -i count=0
 while true
@@ -17,19 +17,9 @@ do
 	incoming=$($XMPP --next-msg --debug-file /tmp/xmpp-debug)
 	echo "Incoming: $incoming"
 
-	from=
-	message=
-	tmp_nl=
-        for line in $incoming
-        do
-		if [ "$from" = "" ]
-		then
-			from="$line"
-		else
-			message="$message$tmp_nl$line"
-			tmp_nl=$nl
-		fi
-        done
+	# the first line is the sender, the rest is the message
+	from=${incoming%%"$nl"*}
+	message=$(printf '%s\n' "$incoming" | tail -n +2)
 	echo "From: $from"
 	echo "Message: $message"
 
