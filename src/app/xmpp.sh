@@ -302,6 +302,12 @@ debug "Called with: $calledWith"
 #     if the control mode of _xmpp wants to send anything back to the caller it writes to this
 #     fifo.  As _xmpp should never block in control mode the caller _must_ read the answer
 #     immediately.  The replies are designed in a way to prevent blockage for the caller as well.
+#   fifo_messages:
+#     received messages for --next-msg.  This command might wait for a long time, during which other
+#     commands must be possible.  It has therefore its own fifo.
+#
+# Only one command at a time may use the fifos, and only one --next-msg can wait for a message.  They
+# use flock (on the fifos itself), as such a lock disappears when a command is killed.
 #
 
 _xmpp_reply_p() {
@@ -338,6 +344,8 @@ message_received() {
 	received_messages_count=$(( $received_messages_count + 1 ))
 }
 
+# set to $cmd_next_msg while a --next-msg is waiting: _xmpp calls xmpp_control_mode with this command
+# after everything it receives
 autoEnterControlMode=
 # return values: 0 means continue; 1 means disconnect
 xmpp_control_mode() {
@@ -348,8 +356,6 @@ xmpp_control_mode() {
 	local to=""
 	local txt=""
 	local line=""
-
-        autoEnterControlMode=
 
         # only not empty if autoEnter?
         if [ "$in_line" = "" ]
@@ -387,13 +393,19 @@ xmpp_control_mode() {
 	fi
 	if [ "$in_line" = "$cmd_cancel_next_msg" ]
 	then
-		debug "Canceling --$cmd_next_msg (this is actually a noop)"
+		debug "Canceling --$cmd_next_msg"
+		autoEnterControlMode=
 		exec 20<&-
 		_xmpp_reply_p "OK" "nl" > $fifo_reply
 	fi
 	if [ "$in_line" = "$cmd_next_msg" ]
 	then
 		exec 20<&-
+		if [ "$1" = "" ]
+		then
+			# the command is accepted, the message will be sent to fifo_messages
+			_xmpp_reply_p "OK" "nl" > "$fifo_reply"
+		fi
 		if [ "$received_messages_count" -gt "0" ]
 		then
 			received_messages_count=$(( $received_messages_count - 1 ))
@@ -403,7 +415,8 @@ xmpp_control_mode() {
 			local next_message="${received_messages%%"$nl.$nl"*}$nl.$nl"
 			received_messages=$(printf '%s' "$received_messages" | sed '1,/^\.$/d'; printf '.')
 			received_messages=${received_messages%.}
-			_xmpp_reply_p "$next_message" > "$fifo_reply"
+			_xmpp_reply_p "$next_message" > "$fifo_messages"
+			autoEnterControlMode=
 			debug "done sending to fifo reply"
                 else
                         autoEnterControlMode="$cmd_next_msg"
@@ -469,7 +482,7 @@ _start() {
 	debug "Starting xmpp-client with jid: $jid/$resource.  ncat is $ncat.  Fifos: loop: $fifo_loop, command: $fifo_control, reply: $fifo_reply"
 
 	# make the fifos
-	for fifo in "$fifo_loop" "$fifo_control" "$fifo_reply"
+	for fifo in "$fifo_loop" "$fifo_control" "$fifo_reply" "$fifo_messages"
 	do
 		local fifo_dir=$(dirname "$fifo")
 		mkdir -p "$fifo_dir" 2> /dev/null > /dev/null
@@ -486,7 +499,7 @@ _start() {
 		debug "on_exit (keep_fifos: $keep_fifos)"
 		if [ "$keep_fifos" = "f" ]
 		then
-			for fifo in "$fifo_loop" "$fifo_control" "$fifo_reply"
+			for fifo in "$fifo_loop" "$fifo_control" "$fifo_reply" "$fifo_messages"
 			do
 				debug "Deleting $fifo"
 				local fifo_dir=$(dirname "$fifo")
@@ -500,6 +513,7 @@ _start() {
 	(
 		exec 3<>"$fifo_loop"
 		exec 5>"$fifo_loop"
+		exec 8<>"$fifo_messages"
 		exec 9<>"$fifo_reply"
 
 		trap on_exit EXIT
@@ -564,18 +578,39 @@ then
 		fifo_reply=${fifo_reply:-"$private_dir/fifo.reply"}
 	fi
 
+	fifo_messages="$fifo_reply.messages"
 	debug "Calling _start from $$"
 	_start "$jid" "$resource" "$login_pass" "$ncat" "$fifo_loop" "$fifo_control" "$fifo_reply" "$output_eval" "$keep_fifos"
 fi
 
 
+check_connection() {
+	if ! [ -p "$fifo_loop" ] || ! [ -p "$fifo_control" ] || ! [ -p "$fifo_reply" ] || ! [ -p "$fifo_messages" ]
+	then
+		echo "$0: not connected" >&2
+		exit 4
+	fi
+}
+
+# without flock commands must not be used at the same time
+command -v flock > /dev/null 2>&1 || flock() { return 0; }
+
+# wait until no other command uses the fifos
+begin_command() {
+	exec 7<>"$fifo_loop"
+	flock 7
+	# the connection might have been closed while we were waiting
+	check_connection
+}
+
+end_command() {
+	exec 7<&-
+}
+
 case "$cmd" in
 	"$cmd_message" | "$cmd_status" | "$cmd_msg_count" | "$cmd_next_msg" | "$cmd_disconnect")
-		if ! [ -p "$fifo_loop" ] || ! [ -p "$fifo_control" ] || ! [ -p "$fifo_reply" ]
-		then
-			echo "$0: not connected" >&2
-			exit 4
-		fi
+		fifo_messages="$fifo_reply.messages"
+		check_connection
 		;;
 esac
 
@@ -590,6 +625,7 @@ then
 		throwError 2 "Destination or message not given"
 	fi
 	# send control_mode_char to loop fifo and message to control fifo
+	begin_command
 	switchToControlMode
 	printf '%s\n' "$cmd" > "$fifo_control"
 	# send destination to control pipe
@@ -600,6 +636,7 @@ then
 	debug "Sending to fifo_control: ***$_msg***"
 	printf '%s' "$_msg" > "$fifo_control"
 	head -n 1 < "$fifo_reply" > /dev/null
+	end_command
 fi
 
 if [ "$cmd" = "$cmd_status" ]
@@ -613,6 +650,7 @@ then
 		throwError 3 "Status not given!"
 	fi
 	# send control_mode_char to loop fifo and status to control fifo
+	begin_command
 	switchToControlMode
 	printf '%s\n' "$cmd" > "$fifo_control"
 	_escape_lines "$argument1"
@@ -621,33 +659,46 @@ then
 	debug "Sending to fifo_control: ***$_status***"
 	printf '%s' "$_status" > "$fifo_control"
 	head -n 1 < "$fifo_reply" > /dev/null
+	end_command
 fi
 
 if [ "$cmd" = "$cmd_msg_count" ]
 then
 	# output msg count
+	begin_command
 	switchToControlMode
 	printf '%s\n' "$cmd" > "$fifo_control"
 	head -n 1 < "$fifo_reply"
+	end_command
 fi
 
 cancel_next_msg() {
+	begin_command
 	switchToControlMode
 	printf '%s\n' "$cmd_cancel_next_msg" > "$fifo_control"
 	head -n 1 < "$fifo_reply" > /dev/null
+	end_command
 }
 
 if [ "$cmd" = "$cmd_next_msg" ]
 then
 	# output next msg
+	# wait until no other --next-msg is waiting (opened only for reading, otherwise we wouldn't notice
+	# the end of the connection)
+	exec 6<"$fifo_messages"
+	flock 6
+	begin_command
 	switchToControlMode
 	printf '%s\n' "$cmd" > "$fifo_control"
+	head -n 1 < "$fifo_reply" > /dev/null
+	end_command
 	# tell control_mode to not autoenter for next received message
 	trap cancel_next_msg EXIT
+	trap 'exit 1' INT TERM
 	while true
 	do
-		debug "read from reply (msg) ($$)"
-		if ! read -r line < "$fifo_reply"
+		debug "read from messages ($$)"
+		if ! read -r line <&6
 		then
 			trap - EXIT
 			echo "$0: connection lost" >&2
@@ -664,7 +715,7 @@ then
 			printf '%s\n' "$line"
 		fi
 	done
-	trap - EXIT
+	trap - EXIT INT TERM
 fi
 
 if [ "$cmd" = "$cmd_gen_pass" ]
@@ -691,6 +742,7 @@ fi
 
 if [ "$cmd" = "$cmd_disconnect" ]
 then
+	begin_command
 	switchToControlMode
 	printf '%s\n' "$cmd" > "$fifo_control"
 fi
