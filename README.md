@@ -11,6 +11,8 @@ Please look at [Session.md](Session.md) for an example on how to use the app ver
 
 You need ncat or netcat for the connection, but no other external library.
 
+The client connects to port 5223 (TLS) of the domain in your jid and verifies the certificate.  Use `--ncat` if your server uses another host or port, for instance `--ncat "ncat --ssl-verify xmpp.example.org 5223"`.
+
 
 I implemented this client/bot to remote control my openwrt router.
 

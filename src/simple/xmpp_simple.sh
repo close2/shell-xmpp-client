@@ -6,13 +6,17 @@ _XMPP="$(dirname $0)/_xmpp.sh"
 # jid: example xmpp@delta64.com
 # login_pass: build it using printf '\0%s\0%s' "$username" "$password" | base64
 # resource: if not provided console is used
-# ncat: if not provided "ncat --ssl talk.google.com 5223" is used
+# ncat: if not provided "ncat --ssl-verify <domain of jid> 5223" is used
 
 ### INSERT _XMPP LIB HERE ###
 . "$_XMPP"
 
 (
-	ncat=${ncat:-"ncat --ssl talk.google.com 5223"}
+	if [ -z "$ncat" ] && ! _xmpp_default_ncat "$jid"
+	then
+		echo "no valid domain in jid, please set ncat" >&2
+		exit 1
+	fi
 
         myRandom="$(sed 's/[^1-9]//g;' < /dev/urandom | tr '\n' '0' | head -c 20)"
         tmpFifo="/tmp/$myRandom.fifo"
