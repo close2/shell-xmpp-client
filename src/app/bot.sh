@@ -1,20 +1,29 @@
 #!/bin/sh
 
-XMPP="$(dirname $0)/xmpp.sh"
+XMPP="$(dirname "$0")/xmpp.sh"
 JID=xmpp@delta64.com
-PASS_FILE="$(dirname $0)/pass"
+PASS_FILE="$(dirname "$0")/pass"
+# only this user may stop the bot
+OWNER=you@example.org
 
-nl=$'\n'
-IFS="$nl"
+# To write debug output set XMPP_DEBUG_FILE.  It contains all messages, don't use a file in /tmp.
+
+nl='
+'
 
 # start xmpp
 unset XMPP_SOCKET_LOOP ; unset XMPP_SOCKET_CTRL ; unset XMPP_SOCKET_REPLY
-eval "$($XMPP --connect --jid "$JID" --pass-file "$PASS_FILE" --debug-file /tmp/xmpp-debug)"
+connection=$("$XMPP" --connect --jid "$JID" --pass-file "$PASS_FILE") || exit 1
+eval "$connection"
 
-declare -i count=0
+trap '"$XMPP" --disconnect' EXIT
+trap 'exit 1' INT TERM
+
+count=0
 while true
 do
-	incoming=$($XMPP --next-msg --debug-file /tmp/xmpp-debug)
+	# fails if the connection is lost (use smart_restart.sh to restart the bot)
+	incoming=$("$XMPP" --next-msg) || exit 1
 	echo "Incoming: $incoming"
 
 	# the first line is the sender, the rest is the message
@@ -23,20 +32,16 @@ do
 	echo "From: $from"
 	echo "Message: $message"
 
-	if [ "$message" = "disconnect" ]
+	# the sender is a jid with resource: user@domain/resource
+	if [ "$message" = "disconnect" ] && [ "${from%%/*}" = "$OWNER" ]
 	then
-		$XMPP --disconnect
-		trap - EXIT
 		exit 0
 	fi
 
 	echo "Trying to send msg"
-	$XMPP --msg "$from" "I can say that too!:$nl$message" --debug-file /tmp/xmpp-debug
+	"$XMPP" --msg "$from" "I can say that too!:$nl$message"
 
-	count=$count+1
+	count=$((count + 1))
 	echo "Trying to set status"
-	$XMPP --set-status "I have replied to $count messages!" --debug-file /tmp/xmpp-debug
+	"$XMPP" --set-status "I have replied to $count messages!"
 done
-
-trap "$XMPP --disconnect" EXIT
-

@@ -1,18 +1,20 @@
 #!/bin/sh
 
-XMPP_SIMPLE="$(dirname $0)/xmpp_simple.sh"
+XMPP_SIMPLE="$(dirname "$0")/xmpp_simple.sh"
 JID=xmpp@delta64.com
-PASS_FILE="$(dirname $0)/pass"
+PASS_FILE="$(dirname "$0")/pass"
+# only this user may stop the bot
+OWNER=you@example.org
 
-nl=$'\n'
-
-IFS="$nl"
+nl='
+'
 
 message_received() {
-	local from=$1
-	local message=$2
+	local from="$1"
+	local message="$2"
 
-	if [ "$message" = "disconnect" ]
+	# the sender is a jid with resource: user@domain/resource
+	if [ "$message" = "disconnect" ] && [ "${from%%/*}" = "$OWNER" ]
 	then
 		disconnect
 	else
@@ -26,7 +28,7 @@ xmpp_control_mode() {
 
 
 jid="$JID"
-login_pass="$(cat $PASS_FILE)"
+login_pass="$(cat "$PASS_FILE")" || exit 1
 
 # only announce our system time every 60 seconds
 control_mode_every=60
