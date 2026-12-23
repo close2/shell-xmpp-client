@@ -418,8 +418,8 @@ _start() {
 		exec 9<>"$fifo_reply"
 
 		trap on_exit exit
-		# after ncat closes (probably because disconnected) close fd 3 so that _xmpp will finish as well
-		_xmpp "$jid" "$login_pass" "$resource" <&3 | (sh -c "$ncat"; exec 3<&-) >&3
+		# after ncat closes (probably because disconnected) end the stream so that _xmpp will finish as well
+		_xmpp "$jid" "$login_pass" "$resource" <&3 | (sh -c "$ncat"; printf '</stream:stream>') >&3
 	) >/dev/null &
 	# disconnect stdout so that command substitution does not block
 
@@ -477,6 +477,16 @@ then
 	_start "$jid" "$resource" "$login_pass" "$ncat" "$fifo_loop" "$fifo_control" "$fifo_reply" "$output_eval" "$keep_fifos" "$calledWith"
 fi
 
+
+case "$cmd" in
+	"$cmd_message" | "$cmd_status" | "$cmd_msg_count" | "$cmd_next_msg" | "$cmd_disconnect")
+		if ! [ -p "$fifo_loop" ] || ! [ -p "$fifo_control" ] || ! [ -p "$fifo_reply" ]
+		then
+			echo "$0: not connected" >&2
+			exit 4
+		fi
+		;;
+esac
 
 if [ "$cmd" = "$cmd_message" ]
 then
@@ -564,7 +574,12 @@ then
 	while true
 	do
 		debug "read from reply (msg) ($$)"
-		read -r line < "$fifo_reply"
+		if ! read -r line < "$fifo_reply"
+		then
+			trap - EXIT
+			echo "$0: connection lost" >&2
+			exit 4
+		fi
 		if [ "$line" = "." ]
 		then
 			break
