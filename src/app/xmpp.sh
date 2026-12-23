@@ -3,6 +3,9 @@
 _XMPP="$(dirname $0)/_xmpp.sh"
 control_mode_char="$(printf '\a')"
 
+# the fifos and the debug file contain private messages, nobody else may access them
+umask 077
+
 # get debug_file from arguments _or_ ENV
 # loop_fifo
 
@@ -40,9 +43,10 @@ done
 
 # first parse env-variables
 debug_file="$XMPP_DEBUG_FILE"
-fifo_control=${XMPP_SOCKET_CTRL:-"/tmp/xmpp.$$/fifo.control"}
-fifo_reply=${XMPP_SOCKET_REPLY:-"/tmp/xmpp.$$/fifo.reply"}
-fifo_loop=${XMPP_SOCKET_LOOP:-"/tmp/xmpp.$$/fifo.loop"}
+# (--connect creates a private directory for fifos without a name)
+fifo_control=$XMPP_SOCKET_CTRL
+fifo_reply=$XMPP_SOCKET_REPLY
+fifo_loop=$XMPP_SOCKET_LOOP
 
 # then set some variables we probably never change
 nl=$'\n'
@@ -423,7 +427,13 @@ _start() {
 	do
 		local fifo_dir=$(dirname "$fifo")
 		mkdir -p "$fifo_dir" 2> /dev/null > /dev/null
-		mkfifo "$fifo"
+		# (busybox mkfifo ignores umask, therefore -m)
+		# reuse fifos from a previous connection (--keep-fifos), but only our own
+		if ! { [ -p "$fifo" ] && [ -O "$fifo" ]; } && ! mkfifo -m 600 "$fifo"
+		then
+			echo "$0: could not create fifo $fifo" >&2
+			exit 1
+		fi
 	done
 	
 	on_exit() {
@@ -435,7 +445,7 @@ _start() {
 				debug "Deleting $fifo"
 				local fifo_dir=$(dirname "$fifo")
 				rm "$fifo"
-				rmdir -p "$fifo_dir" 2> /dev/null > /dev/null
+				rmdir "$fifo_dir" 2> /dev/null > /dev/null
 			done
 		fi
 	}
@@ -504,6 +514,15 @@ then
 	if [ "$errorMessage" != "" ]
 	then
 		throwError 1 "$errorMessage"
+	fi
+
+	if [ -z "$fifo_loop" ] || [ -z "$fifo_control" ] || [ -z "$fifo_reply" ]
+	then
+		# don't use a predictable name: another user could have created it already
+		private_dir=$(mktemp -d "${TMPDIR:-/tmp}/xmpp.XXXXXX") || exit 1
+		fifo_loop=${fifo_loop:-"$private_dir/fifo.loop"}
+		fifo_control=${fifo_control:-"$private_dir/fifo.control"}
+		fifo_reply=${fifo_reply:-"$private_dir/fifo.reply"}
 	fi
 
 	debug "Calling _start from $$"
