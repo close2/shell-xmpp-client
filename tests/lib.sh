@@ -5,6 +5,17 @@
 # TEST_SHELL="busybox sh".
 
 TEST_SHELL=${TEST_SHELL:-bash}
+
+# busybox before 1.30 needs »timeout -t seconds«
+if ! timeout 1 true 2> /dev/null
+then
+	timeout() {
+		_seconds=$1
+		shift
+		command timeout -t "$_seconds" "$@"
+	}
+fi
+
 tests_dir=$(cd "$(dirname "$0")" && pwd)
 src_dir=$tests_dir/../src
 failures=0

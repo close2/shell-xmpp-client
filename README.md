@@ -19,7 +19,7 @@ I implemented this client/bot to remote control my openwrt router.
 Look at [bot_simple](src/simple/bot_simple.sh) or [bot](src/app/bot.sh) for examples.
 
 
-shell-xmpp-client works in bash and busybox ash.  In other shells (for instance dash, which is /bin/sh of debian and ubuntu) it restarts itself with bash.
+shell-xmpp-client works in bash and in ash of busybox 1.28 (released in 2018) or later.  Older versions don't support `read -d`.  In other shells (for instance dash, which is /bin/sh of debian and ubuntu) it restarts itself with bash.
 
 
 If you need another license (BSD, MIT,...) please contact me.

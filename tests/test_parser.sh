@@ -41,6 +41,14 @@ receives "> in attributes" \
 	"<message id='>' from='a@example.org/>\"'><x y='/>'/><z y='>'/><body>x</body></message>" \
 	'a@example.org/>"
 x'
+receives "special characters of patterns" \
+	"<message id='*[a\\]?' from='a*[\\?]@example.org'><x y='\\'/><body>*[\\]?</body></message>" \
+	'a*[\?]@example.org
+*[\]?'
+receives "CDATA" \
+	"<message from='a@example.org'><body>1<![CDATA[ it's ]]></body></message>" \
+	"a@example.org
+1<![CDATA[ it's ]]>"
 receives "ignores XHTML" \
 	'<message from="a@example.org"><html><body><p>rich</p></body></html><body>plain</body><html><body><p>rich</p></body></html></message>' \
 	'a@example.org

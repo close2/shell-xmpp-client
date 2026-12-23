@@ -36,3 +36,13 @@ jobs:
       - run: tests/run.sh
         env:
           TEST_SHELL: ${{ matrix.shell }}
+
+  # the oldest supported version, see README.md
+  test-old-busybox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: docker run --rm -v "$PWD:/w:ro" -w /w -e TEST_SHELL=sh docker.io/library/busybox:1.28 sh tests/run.sh

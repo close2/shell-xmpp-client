@@ -135,9 +135,27 @@ _xmpp() {
 	# number of open xml elements
 	local stanza_depth=0
 
-	# The following functions process data of remote users and must also be fast for long strings.
-	# In bash ${x#*...} and ${x%"$long"} need seconds, use ${x%%...} and ${x:n} instead.
-	# LC_ALL=C avoids slow multibyte functions, splitting at ascii characters works without them.
+	# The following functions process data of remote users.
+	# * Never combine ${#x} and ${x:n}: in busybox ${#x} counts characters, but ${x:n} bytes.
+	# * They must also be fast for long strings.  ${x#pattern} and ${x##pattern} try one length after
+	#   the other, for 50 kB this takes up to several seconds.  They are only fast if the match is
+	#   short (#) or nearly everything (##).  ${x//...} is always slow in ash.
+	# * LC_ALL=C avoids slow multibyte functions in bash.  Splitting at ascii characters works
+	#   without them.
+
+	# _xmpp_split_chunk chunk: splits text<tag> into text and tag
+	local text=
+	local tag=
+	_xmpp_split_chunk() {
+		local LC_ALL=C
+		text=${1%<*}
+		if [ ${#text} -lt 1000 ]
+		then
+			tag="<${1#*<}"
+		else
+			tag="<${1##*<}"
+		fi
+	}
 
 	# _xmpp_find_open_quote text
 	#   text is (the next part of) a tag.  If it ends inside of an attribute value open_quote is set
@@ -145,30 +163,45 @@ _xmpp() {
 	local open_quote=
 	_xmpp_find_open_quote() {
 		local LC_ALL=C
-		local rest="$1"
-		local skip=
+		local rest="$open_quote$1"
+		local value=
+		open_quote=
+		if [ ${#rest} -gt 1000 ]
+		then
+			# remove all complete values, then everything except the first remaining quote
+			# (for short tags starting sed takes longer than the loop below)
+			open_quote=$(printf '%s' "$rest" | tr '\n' ' ' | \
+				LC_ALL=C sed -E "s/\"[^\"]*\"|'[^']*'//g; s/[^\"']//g; s/^(.).*/\\1/")
+			return 0
+		fi
 		while true
 		do
-			if [ -z "$open_quote" ]
-			then
-				skip=${rest%%[\"\']*}
-				rest=${rest:${#skip}}
-				[ -n "$rest" ] || return 0
-				open_quote=${rest:0:1}
-				rest=${rest:1}
-			fi
+			value=${rest%%[\"\']*}
+			rest=${rest#"$value"}
+			[ -n "$rest" ] || return 0
+			open_quote=${rest:0:1}
+			rest=${rest#?}
 			case "$rest" in
 				*"$open_quote"*) ;;
 				*) return 0 ;;
 			esac
-			skip=${rest%%"$open_quote"*}
-			rest=${rest:$((${#skip} + 1))}
+			rest=${rest#*"$open_quote"}
 			open_quote=
 		done
 	}
 
-	# beginning of a tag which has a '>' in an attribute value
-	local partial_tag=
+	# Text and the beginning of a tag which were received, but not yet processed, because the '>' was
+	# not the end of a tag.  Appending copies the whole string, so collect short chunks first.
+	local pending=
+	local pending_chunks=
+	_xmpp_append_pending() {
+		pending_chunks="$pending_chunks$1"
+		if [ ${#pending_chunks} -gt 1000 ]
+		then
+			pending="$pending$pending_chunks"
+			pending_chunks=
+		fi
+	}
 
 	# _xmpp_collect chunk
 	#   Processes the output of _xmpp_read.  Such a chunk ends with '>' and contains therefore at
@@ -180,43 +213,52 @@ _xmpp() {
 	#   a message which contains other <message> elements with a faked sender.
 	_xmpp_collect() {
 		local chunk="$1"
-		local tag=
 		local tag_name=
+		local is_tag=
 
-		# is this '>' the end of a tag or part of an attribute value?
-		if [ -n "$partial_tag" ]
-		then
-			_xmpp_find_open_quote "$chunk"
-			chunk="$partial_tag$chunk"
-		else
-			case "$chunk" in
-				*'<'*) _xmpp_find_open_quote "${chunk##*<}" ;;
-			esac
-		fi
-		partial_tag=
+		# is this '>' the end of a tag or part of text or of an attribute value?
 		if [ -n "$open_quote" ]
 		then
-			partial_tag=$chunk
+			_xmpp_find_open_quote "$chunk"
+			[ -n "$open_quote" ] || is_tag=t
+		else
+			case "$chunk" in
+				*'<!'*) is_tag=t ;;
+				*'<'*)
+					_xmpp_split_chunk "$chunk"
+					_xmpp_find_open_quote "$tag"
+					[ -n "$open_quote" ] || is_tag=t
+					;;
+			esac
+		fi
+		if [ -z "$is_tag" ]
+		then
+			_xmpp_append_pending "$chunk"
 			return 1
 		fi
 
-		case "$chunk" in
-			*'<'*)
-				tag="<${chunk##*<}"
-				tag_name=${tag#<}
-				tag_name=${tag_name%%[[:space:]/>]*}
-				;;
-		esac
+		chunk="$pending$pending_chunks$chunk"
+		pending=
+		pending_chunks=
+		_xmpp_split_chunk "$chunk"
+		tag_name=${tag%%[[:space:]>]*}
+		tag_name=${tag_name#<}
 
 		if [ "$stanza_depth" -eq 0 ]
 		then
 			# ignore text between stanzas and <?xml ...?>
 			case "$tag" in
-				'' | '<?'* | '<!'*) return 1 ;;
-				'</'*) tag_name=${tag#<}; tag_name=${tag_name%%[[:space:]>]*} ;;
+				'<?'* | '<!'*) return 1 ;;
 			esac
+			tag_name=${tag_name%/}
 			stanza_name=$tag_name
 			stanza_tag=$tag
+			if [ ${#tag} -gt 10000 ]
+			then
+				# Sender, recipient and id are much shorter, but looking for them would take long.
+				debug "ignoring a stanza with too long attributes"
+				stanza_name="ignored"
+			fi
 			stanza_body=
 			stanza_has_body=
 			stanza_in_body=
@@ -228,15 +270,14 @@ _xmpp() {
 		fi
 
 		case "$tag" in
-			'' | '<!'* | '<?'*)
-				# only text, which contains a '>'
+			'<!'* | '<?'*)
 				[ -z "$stanza_in_body" ] || stanza_body="$stanza_body$chunk"
 				;;
 			'</'*)
 				stanza_depth=$((stanza_depth - 1))
 				if [ -n "$stanza_in_body" ] && [ "$stanza_depth" -eq 1 ]
 				then
-					stanza_body="$stanza_body${chunk%<*}"
+					stanza_body="$stanza_body$text"
 					stanza_in_body=
 				fi
 				;;
@@ -271,15 +312,14 @@ _xmpp() {
 				*) return 1 ;;
 			esac
 			name=${rest%%=*}
-			rest=${rest:$((${#name} + 1))}
+			rest=${rest#*=}
 			# remove whitespace around '=' and everything before the name
 			name=${name%"${name##*[![:space:]]}"}
 			name=${name##*[[:space:]]}
-			value=${rest%%[![:space:]]*}
-			rest=${rest:${#value}}
+			rest=${rest#"${rest%%[![:space:]]*}"}
 			# values are enclosed in either " or '
 			quote=${rest:0:1}
-			rest=${rest:1}
+			rest=${rest#?}
 			value=${rest%%"$quote"*}
 			if [ "$name" = "$1" ]
 			then
@@ -287,7 +327,7 @@ _xmpp() {
 				attribute=$unescaped
 				return 0
 			fi
-			rest=${rest:$((${#value} + 1))}
+			rest=${rest#*"$quote"}
 		done
 	}
 
