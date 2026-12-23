@@ -14,14 +14,16 @@ _XMPP="$(dirname $0)/_xmpp.sh"
 (
 	ncat=${ncat:-"ncat --ssl talk.google.com 5223"}
 
-        myRandom="$(sed 's/[^1-9]//g;' < /dev/urandom | tr '\n' '0' | head -c 20)"
-        tmpFifo="/tmp/$myRandom.fifo"
+	# mktemp creates a directory which only we can access
+	tmpDir=$(mktemp -d "${TMPDIR:-/tmp}/xmpp.XXXXXX") || exit 1
+	tmpFifo="$tmpDir/fifo"
 
 	controlModeEvery=${control_mode_every:-10}
 
-        mkfifo "$tmpFifo"
-        exec 3<>"$tmpFifo"
-        rm "$tmpFifo"
+	mkfifo -m 600 "$tmpFifo" || exit 1
+	exec 3<>"$tmpFifo"
+	rm "$tmpFifo"
+	rmdir "$tmpDir"
 
 	if [ "$controlModeEvery" -gt 0 ]
 	then
