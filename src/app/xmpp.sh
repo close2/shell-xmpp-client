@@ -2,10 +2,10 @@
 
 # We need some extensions which bash and busybox ash support, but for instance dash (/bin/sh of
 # debian and ubuntu) doesn't.
-if ! ( x=ab; [ "${x:1}" = b ] && [ $'a' = a ] && printf 'ab' | read -r -n1 x ) 2> /dev/null
+if ! ( x=ab; [ "${x:1}" = b ] && [ $'a' = a ] && printf 'a>' | read -r -d '>' x ) 2> /dev/null
 then
 	command -v bash > /dev/null 2>&1 && exec bash "$0" "$@"
-	echo "$0: please use bash or busybox ash" >&2
+	echo "$0: please use bash or ash of busybox 1.28 or later" >&2
 	exit 1
 fi
 
@@ -386,9 +386,11 @@ xmpp_control_mode() {
 		then
 			received_messages_count=$(( $received_messages_count - 1 ))
 			# Escaped lines never consist of a single '.', the first one is the end marker.
-			# (Don't use ${received_messages#*...}, in bash it is very slow for long texts.)
+			# (sed, because ${received_messages#...} is very slow for long texts.  The additional
+			# '.' protects trailing newlines from command substitution.)
 			local next_message="${received_messages%%"$nl.$nl"*}$nl.$nl"
-			received_messages=${received_messages:${#next_message}}
+			received_messages=$(printf '%s' "$received_messages" | sed '1,/^\.$/d'; printf '.')
+			received_messages=${received_messages%.}
 			_xmpp_reply_p "$next_message" > "$fifo_reply"
 			debug "done sending to fifo reply"
                 else
