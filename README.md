@@ -27,3 +27,6 @@ If you need another license (BSD, MIT,...) please contact me.
 
 For https://npmjs.org/package/versiontag :
 Version 2.0.0
+
+
+Run `tests/run.sh` to test the app version against a fake server.  Set `TEST_SHELL="busybox sh"` to test with ash.
