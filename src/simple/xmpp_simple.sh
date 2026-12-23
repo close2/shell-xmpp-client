@@ -46,6 +46,7 @@ _XMPP="$(dirname "$0")/_xmpp.sh"
 	        trap "kill $!" EXIT
 	fi
 
-	_xmpp "$jid" "$login_pass" "$resource" <&3 | (sh -c "$ncat"; exec 3<&-) >&3
+	# after ncat closes (probably because disconnected) end the stream so that _xmpp will finish as well
+	_xmpp "$jid" "$login_pass" "$resource" <&3 | (sh -c "$ncat"; printf '</stream:stream>') >&3
 )
 

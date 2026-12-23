@@ -36,6 +36,9 @@ _xmpp_default_ncat() {
 #   If it receives an \a character followed by '>' interrupts and switches to control-mode by calling xmpp_control_mode function
 #   In control mode _xmpp should never block and control!
 #
+#   Exits when it receives </stream:stream>, which must also be sent when the connection is lost: the
+#   loop-fifo is opened for reading and writing and never has an end.
+#
 _xmpp() {
 	local jid="$1"
 	local login_pass="$2"
@@ -288,6 +291,13 @@ _xmpp() {
 		done
 	}
 
+	# _xmpp_fail message: give up (the reason sent by the server is in the debug output)
+	_xmpp_fail() {
+		debug "$1"
+		echo "xmpp: $1" >&2
+		disconnect 3
+	}
+
 	_xmpp_answer_iq() {
 		# only requests are answered, never results or errors
 		_xmpp_attribute type
@@ -328,6 +338,8 @@ _xmpp() {
 		case "$stanza_name" in
 			iq) _xmpp_answer_iq ;;
 			message) _xmpp_process_message ;;
+			failure) _xmpp_fail "authentication failed" ;;
+			stream:error) _xmpp_fail "the server reported an error and closed the stream" ;;
 		esac
 	}
 
@@ -364,6 +376,11 @@ _xmpp() {
 			_xmpp_read
 			ret=$?; [ $ret -gt 2 ] && disconnect $ret
 			debug "Received: $result"
+			# Sent by the server or, if the connection was lost, by whoever started ncat.  It might
+			# therefore be in the middle of a stanza.  (In text '<' is always escaped.)
+			case "$result" in
+				*"$stream_end") disconnect 101 ;;
+			esac
 			_xmpp_collect "$result" || continue
 			_xmpp_process_stanza
 			debug "Just processed stanza: $stanza_name"
@@ -391,6 +408,8 @@ _xmpp() {
 	debug "(authentication data hidden)"
 	_xmpp_p2 "$stream_auth"
 	
+	_process_input "success"
+
 	debug "=== Sending stream_start ==="
 	_xmpp_p "$stream_start"
 
@@ -401,6 +420,8 @@ _xmpp() {
 	_xmpp_p "$stream_bind"
 	# we require an iq result (let's hope the iq we read is the correct one)
 	_process_input "iq"
+	_xmpp_attribute type
+	[ "$attribute" != "error" ] || _xmpp_fail "could not bind the resource"
 	
 	_xmpp_p "$stream_presence"
 
