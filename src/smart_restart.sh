@@ -1,11 +1,16 @@
 #!/bin/sh
+# Runs a command and restarts it whenever it exits.  Waits longer if it keeps failing quickly.
+
+if [ $# -eq 0 ]
+then
+	echo "USAGE: $0 command [arguments...]" >&2
+	exit 1
+fi
 
 start_delay=5
 max_delay=600
 
 min_success_duration=300
-
-last_start=$(date +%s)
 
 next_delay=$start_delay
 while true;

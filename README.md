@@ -1,4 +1,4 @@
-This is the successor of my code.google.com project: https://code.google.com/p/shell-xmpp-client/
+This is the successor of my (no longer available) code.google.com project.
 
 I have imported the code.google.com versions as separate branches.
 
@@ -17,9 +17,7 @@ I implemented this client/bot to remote control my openwrt router.
 Look at [bot_simple](src/simple/bot_simple.sh) or [bot](src/app/bot.sh) for examples.
 
 
-shell-xmpp-client should work in bash and ash.
-
-(ash hasn't been tested much in the successor version!)
+shell-xmpp-client works in bash and busybox ash.  In other shells (for instance dash, which is /bin/sh of debian and ubuntu) it restarts itself with bash.
 
 
 If you need another license (BSD, MIT,...) please contact me.

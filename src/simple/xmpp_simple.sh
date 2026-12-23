@@ -1,6 +1,16 @@
 #!/bin/sh
 
-_XMPP="$(dirname $0)/_xmpp.sh"
+# We need some extensions which bash and busybox ash support, but for instance dash (/bin/sh of
+# debian and ubuntu) doesn't.
+if ! ( x=ab; [ "${x:1}" = b ] && [ $'a' = a ] && printf 'ab' | read -r -n1 x ) 2> /dev/null
+then
+	# $0 is the script which includes this file
+	command -v bash > /dev/null 2>&1 && exec bash "$0" "$@"
+	echo "$0: please use bash or busybox ash" >&2
+	exit 1
+fi
+
+_XMPP="$(dirname "$0")/_xmpp.sh"
 
 # need the following variables set:
 # jid: example xmpp@delta64.com
