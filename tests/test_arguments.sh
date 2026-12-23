@@ -17,6 +17,7 @@ fails_with() {
 fails_with "no arguments" "no command given"
 fails_with "missing value" "--jid: missing argument" --connect --jid
 fails_with "missing message" "--msg: missing argument" --msg a@example.org
+fails_with "invalid interval" "--keep-alive: not a number" --connect --keep-alive 1m
 fails_with "unknown option" "unparseable option --unknown" --unknown
 fails_with "missing jid and password" "jid not provided
 password not provided" --connect

@@ -13,6 +13,8 @@ You need ncat or netcat for the connection, but no other external library.
 
 The client connects to port 5223 (TLS) of the domain in your jid and verifies the certificate.  Use `--ncat` if your server uses another host or port, for instance `--ncat "ncat --ssl-verify xmpp.example.org 5223"`.
 
+The client pings the server every 60 seconds and exits if it doesn't answer, so that for instance [smart_restart.sh](src/smart_restart.sh) can reconnect.  Use `--keep-alive` (or `keep_alive=` in the simple version) to change the interval.
+
 
 I implemented this client/bot to remote control my openwrt router.
 

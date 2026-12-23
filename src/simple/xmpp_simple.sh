@@ -16,6 +16,8 @@ _XMPP="$(dirname "$0")/_xmpp.sh"
 # jid: example xmpp@delta64.com
 # login_pass: build it using printf '\0%s\0%s' "$username" "$password" | base64
 # resource: if not provided console is used
+# keep_alive: send a ping after this number of seconds and exit if the server hasn't answered until
+#   the next one.  If not provided 60 is used, 0 disables it
 # ncat: if not provided "ncat --ssl-verify <domain of jid> 5223" is used
 
 ### INSERT _XMPP LIB HERE ###
@@ -36,17 +38,17 @@ _XMPP="$(dirname "$0")/_xmpp.sh"
 
 	mkfifo -m 600 "$tmpFifo" || exit 1
 	exec 3<>"$tmpFifo"
+	exec 5>"$tmpFifo"
 	rm "$tmpFifo"
 	rmdir "$tmpDir"
 
 	if [ "$controlModeEvery" -gt 0 ]
 	then
 		# enter control mode every 10 seconds by sending the control_mode_char (\a) and '>'
-	        (while true; do sleep $controlModeEvery; printf '\a>' >&3; done) &
+	        (while sleep "$controlModeEvery"; do printf '\a>'; done) >&5 3<&- 5>&- &
 	        trap "kill $!" EXIT
 	fi
 
-	# after ncat closes (probably because disconnected) end the stream so that _xmpp will finish as well
-	_xmpp "$jid" "$login_pass" "$resource" <&3 | (sh -c "$ncat"; printf '</stream:stream>') >&3
+	_xmpp_run
 )
 
