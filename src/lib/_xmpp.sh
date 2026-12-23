@@ -47,10 +47,10 @@ _xmpp_run() {
 	output_dir=$(mktemp -d "${TMPDIR:-/tmp}/xmpp.XXXXXX") || return 1
 	mkfifo -m 600 "$output_dir/fifo" || return 1
 
-	# These programs might live longer than we do: close all fifos they don't need.  (9 is opened
-	# by the app version to tell waiting commands that we still exist.)
+	# These programs might live longer than we do: close all fifos they don't need.  (8 and 9 are
+	# opened by the app version to tell waiting commands that we still exist.)
 	# After ncat has exited end the stream, so that _xmpp exits as well.
-	(sh -c "$ncat"; printf '</stream:stream>') < "$output_dir/fifo" >&5 3<&- 5>&- 9>&- &
+	(sh -c "$ncat"; printf '</stream:stream>') < "$output_dir/fifo" >&5 3<&- 5>&- 8>&- 9>&- &
 	# this waits until the fifo was opened for reading
 	exec 4> "$output_dir/fifo"
 	rm "$output_dir/fifo"
@@ -58,7 +58,7 @@ _xmpp_run() {
 
 	if [ "${keep_alive:=60}" -gt 0 ]
 	then
-		(while sleep "$keep_alive"; do printf '\005>'; done) >&5 2> /dev/null 3<&- 4>&- 5>&- 9>&- &
+		(while sleep "$keep_alive"; do printf '\005>'; done) >&5 2> /dev/null 3<&- 4>&- 5>&- 8>&- 9>&- &
 		ticker=$!
 	fi
 
@@ -170,7 +170,6 @@ _xmpp() {
 				*"$control_mode_char")
 					# could be in the middle of a tag or text, keep what we already have
 					result="$result${chunk%"$control_mode_char"}"
-					autoEnterControlMode=
 					if ! xmpp_control_mode
 					then
 						debug "xmpp_control_mode told us to disconnect, returning with 100"
