@@ -9,7 +9,7 @@ This program hasn't been tested very much.  If you notice some weird behaviour, 
 Please look at [Session.md](Session.md) for an example on how to use the app version of this program.
 
 
-You need ncat or netcat for the connection, but no other external library. Most parsing is done with sed (and grep).
+You need ncat or netcat for the connection, but no other external library.
 
 
 I implemented this client/bot to remote control my openwrt router.
