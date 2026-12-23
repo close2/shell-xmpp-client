@@ -228,23 +228,26 @@ _xmpp_reply_p() {
 	fi
 }
 
+# _escape_lines text
+#   Prepares text for the fifos: lines starting with '.' get an additional '.' and every line,
+#   including the last one, ends with a newline.  The result is stored in escaped_lines.
+#   (Don't use an unquoted »for line in $text«: it drops empty lines and expands wildcards in
+#   text, which might come from a remote user, to file names.)
+escaped_lines=
+_escape_lines() {
+	# command substitution removes trailing newlines, the additional '.' protects them
+	escaped_lines=$(printf '%s\n' "$1" | sed 's/^\./../'; printf '.')
+	escaped_lines=${escaped_lines%.}
+}
+
 received_messages=""
 received_messages_count=0
 message_received() {
-	local from=$1
-	local message=$2
+	local from="$1"
+	local message="$2"
 
-	received_messages="$received_messages$from$nl"
-	for line in $message
-	do
-		if [ "${line:0:1}" = "." ]
-		then
-			received_messages="${received_messages}.$line$nl"
-		else
-			received_messages="${received_messages}$line$nl"
-		fi
-	done
-	received_messages="${received_messages}.$nl"
+	_escape_lines "$message"
+	received_messages="$received_messages$from$nl$escaped_lines.$nl"
 	debug "new received messages: »$received_messages«"
 	received_messages_count=$(( $received_messages_count + 1 ))
 }
@@ -259,7 +262,6 @@ xmpp_control_mode() {
 	local to=""
 	local txt=""
 	local line=""
-	local line_counter=0
 
         autoEnterControlMode=
 
@@ -309,22 +311,12 @@ xmpp_control_mode() {
 		if [ "$received_messages_count" -gt "0" ]
 		then
 			received_messages_count=$(( $received_messages_count - 1 ))
-			local ifsBackup="$IFS"
-			IFS="$nl"
-			for line in $received_messages
-			do
-				_xmpp_reply_p "$line" "nl" > "$fifo_reply"
-				debug "sent to reply fifo (line $line_counter)"
-				line_counter=$(( $line_counter + 1 ))
-				if [ "$line" = "." ]
-				then
-					break
-				fi
-			done
+			# Escaped lines never consist of a single '.', the first one is the end marker.
+			# (Don't use ${received_messages#*...}, in bash it is very slow for long texts.)
+			local next_message="${received_messages%%"$nl.$nl"*}$nl.$nl"
+			received_messages=${received_messages:${#next_message}}
+			_xmpp_reply_p "$next_message" > "$fifo_reply"
 			debug "done sending to fifo reply"
-			line_counter=$(( $line_counter + 1 ))
-			received_messages=$(printf '%s' "$received_messages" | tail -n "+$line_counter" )
-			IFS="$ifsBackup"
                 else
                         autoEnterControlMode="$cmd_next_msg"
 		fi
@@ -332,6 +324,7 @@ xmpp_control_mode() {
 
 	_read_txt_block() {
 		local line=""
+		local separator=""
 		while true
 		do
 			debug "_read_txt_block, read from fifo ($$)"
@@ -341,12 +334,9 @@ xmpp_control_mode() {
 			then
 				break
 			fi
-			if [ "${line:0:1}" = "." ]
-			then
-				txt="$txt$nl${line:1}"
-			else
-				txt="$txt$nl$line"
-			fi
+			# the newline separates lines, the first line must not start with one
+			txt="$txt$separator${line#.}"
+			separator="$nl"
 		done
 		debug "_read_txt_block done: $txt"
 	}
@@ -493,18 +483,9 @@ then
 	printf '%s\n' "$cmd" > "$fifo_control"
 	# send destination to control pipe
 	printf '%s\n' "$argument1" > "$fifo_control"
-	for line in $argument2
-	do
-		debug "  Message line: $line"
-		if [ "${line:0:1}" = "." ]
-		then
-			_msg="$_msg.$line$nl"
-		else
-			_msg="$_msg$line$nl"
-		fi
-	done
+	_escape_lines "$argument2"
 	# end message with .
-	_msg="$_msg$nl.$nl"
+	_msg="$escaped_lines.$nl"
 	debug "Sending to fifo_control: ***$_msg***"
 	printf '%s' "$_msg" > "$fifo_control"
 	head -n 1 < "$fifo_reply" > /dev/null
@@ -523,18 +504,9 @@ then
 	# send control_mode_char to loop fifo and status to control fifo
 	switchToControlMode
 	printf '%s\n' "$cmd" > "$fifo_control"
-	for line in $argument1
-	do
-		debug "  Status line: $line"
-		if [ "${line:0:1}" = "." ]
-		then
-			_status="$_status.$line$nl"
-		else
-			_status="$_status$line$nl"
-		fi
-	done
+	_escape_lines "$argument1"
 	# end message with .
-	_status="$_status$nl.$nl"
+	_status="$escaped_lines.$nl"
 	debug "Sending to fifo_control: ***$_status***"
 	printf '%s' "$_status" > "$fifo_control"
 	head -n 1 < "$fifo_reply" > /dev/null

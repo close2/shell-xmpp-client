@@ -16,7 +16,7 @@ message_received() {
 	then
 		disconnect
 	else
-		send_msg $1 "I can say that too:$nl$message"
+		send_msg "$from" "I can say that too:$nl$message"
 	fi
 }
 
