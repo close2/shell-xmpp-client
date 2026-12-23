@@ -6,12 +6,37 @@ control_mode_char="$(printf '\a')"
 # get debug_file from arguments _or_ ENV
 # loop_fifo
 
-calledWith="$0 $*"
 debug() {
 	[ -z "$debug_file" ] || printf '%s\n' "$1" >> "$debug_file"
 }
 
-debug "Called with: $calledWith"
+# quote text: quote text if necessary, so that it can be pasted into a shell
+quoted=
+quote() {
+	quoted="$1"
+	case "$1" in
+		'' | *[!A-Za-z0-9_./@:=-]*) ;;
+		*) return ;;
+	esac
+	quoted="'$(printf '%s' "$1" | sed "s/'/'\\\\''/g")'"
+}
+
+# The command line without the password.  It is written to stdout and to the debug file.
+quote "$0"
+calledWith="$quoted"
+hide_next=
+for arg in "$@"
+do
+	if [ -n "$hide_next" ]
+	then
+		calledWith="$calledWith ***"
+	else
+		quote "$arg"
+		calledWith="$calledWith $quoted"
+	fi
+	hide_next=
+	[ "$arg" = "--pass" ] && hide_next=t
+done
 
 # first parse env-variables
 debug_file="$XMPP_DEBUG_FILE"
@@ -58,6 +83,7 @@ printUsage() {
 	echo "* Start connection:"
 	echo "	$0 --$cmd_connect --$arg_jid jid [--$arg_resource console] {--$arg_pass password | --$arg_pass_file file} [--$arg_ncat \"ncat --ssl-verify example.org 5223\"]"
 	echo "	Example: $0 --$cmd_connect --$arg_jid bot@gmail.com --$arg_pass_file ~/.gmail_password"
+	echo "	  Other local users can see --$arg_pass in the process list, prefer --$arg_pass_file"
 	echo "	  Possible optional arguments:"
 	echo "	    --$arg_ncat: command which connects to the server.  Default is port 5223 of the jid's domain."
 	echo "	      Use --ssl-verify, otherwise the password might be sent to somebody else.  Add"
@@ -88,6 +114,7 @@ printUsage() {
 	echo "  $0 --$cmd_disconnect"
 	echo "* Generate password for either --$arg_pass or for --$arg_pass_file"
 	echo "	$0 --$cmd_gen_pass"
+	echo "	Example: (umask 077; $0 --$cmd_gen_pass > ~/.gmail_password)"
 	echo "* Print this help:"
 	echo "	$0 --help"
 	echo
@@ -195,7 +222,14 @@ do
 	esac
 done
 
-[ -z "$debug_file" ] || export XMPP_DEBUG_FILE=$debug_file
+if [ -n "$debug_file" ]
+then
+	export XMPP_DEBUG_FILE="$debug_file"
+	# the debug file contains private messages, don't let other users read it
+	# (it might also be a device like /dev/fd/2)
+	[ -e "$debug_file" ] || ( umask 077; : >> "$debug_file" )
+fi
+debug "Called with: $calledWith"
 
 
 # _xmpp
@@ -372,15 +406,15 @@ xmpp_control_mode() {
 . "$_XMPP"
 
 _start() {
-	local jid=$1
-	local resource=$2
-	local login_pass=$3
-	local ncat=$4
-	local fifo_loop=$5 local fifo_control=$6
-	local fifo_reply=$7
-	local output_eval=$8
-	local keep_fifos=$9
-	local calledWith=$10
+	local jid="$1"
+	local resource="$2"
+	local login_pass="$3"
+	local ncat="$4"
+	local fifo_loop="$5"
+	local fifo_control="$6"
+	local fifo_reply="$7"
+	local output_eval="$8"
+	local keep_fifos="$9"
 
 	debug "Starting xmpp-client with jid: $jid/$resource.  ncat is $ncat.  Fifos: loop: $fifo_loop, command: $fifo_control, reply: $fifo_reply"
 
@@ -427,10 +461,11 @@ _start() {
 		echo "export XMPP_SOCKET_LOOP;"
 		echo "# Whenever you want to communicate with this xmpp instance you have to provide"
 		echo "# the following sockets, either by passing the arguments --$arg_fifo_loop, --$arg_fifo_reply and --$arg_fifo_control"
-		echo "# or by setting the ENV variables XMP_SOCKET_LOOP, XMPP_SOCKET_CTRL and XMPP_SOCKET_REPLY"
+		echo "# or by setting the ENV variables XMPP_SOCKET_LOOP, XMPP_SOCKET_CTRL and XMPP_SOCKET_REPLY"
 		echo "# Easiest way is to just copy paste and execute the next lines."
 		echo "# (You can automate this the next time using eval: "
-		echo -n '# eval `'; echo -n "$calledWith"; echo '`'
+		# every line has to be a comment, otherwise eval would execute it
+		printf 'eval "$(%s)"\n' "$calledWith" | sed 's/^/# /'
 		echo "# )"
 	fi
 }
@@ -472,7 +507,7 @@ then
 	fi
 
 	debug "Calling _start from $$"
-	_start "$jid" "$resource" "$login_pass" "$ncat" "$fifo_loop" "$fifo_control" "$fifo_reply" "$output_eval" "$keep_fifos" "$calledWith"
+	_start "$jid" "$resource" "$login_pass" "$ncat" "$fifo_loop" "$fifo_control" "$fifo_reply" "$output_eval" "$keep_fifos"
 fi
 
 
@@ -561,11 +596,24 @@ fi
 
 if [ "$cmd" = "$cmd_gen_pass" ]
 then
-	echo -n "Please enter your username: "
-	read username
-	echo -n "Please enter your password (will be visible): "
-	read password
-	printf '\0%s\0%s' "$username" "$password" | base64
+	# prompts go to stderr, so that the output can be redirected to a file
+	printf '%s' "Please enter your username: " >&2
+	read -r username
+	printf '%s' "Please enter your password: " >&2
+	if [ -t 0 ] && stty -echo 2> /dev/null
+	then
+		trap 'stty echo' EXIT
+		trap 'exit 1' INT TERM
+		read -r password
+		stty echo
+		trap - EXIT INT TERM
+		echo >&2
+	else
+		read -r password
+	fi
+	# base64 wraps long lines
+	printf '\0%s\0%s' "$username" "$password" | base64 | tr -d '\n'
+	echo
 fi
 
 if [ "$cmd" = "$cmd_disconnect" ]

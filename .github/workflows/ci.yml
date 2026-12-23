@@ -18,7 +18,7 @@ jobs:
       # The scripts rely on extensions which bash and busybox ash share,
       # shellcheck therefore has to treat them as bash scripts.
       - run: shellcheck --version
-      - run: shellcheck -s bash -S error -e SC1037,SC2316 src/app/xmpp.sh src/app/bot.sh src/lib/_xmpp.sh src/simple/*_simple.sh src/smart_restart.sh
+      - run: shellcheck -s bash -S error src/app/xmpp.sh src/app/bot.sh src/lib/_xmpp.sh src/simple/*_simple.sh src/smart_restart.sh
       - run: shellcheck -x tests/*.sh
 
   test:
