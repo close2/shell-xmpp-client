@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [master, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The scripts rely on extensions which bash and busybox ash share,
+      # shellcheck therefore has to treat them as bash scripts.
+      - run: shellcheck --version
+      - run: shellcheck -s bash -S error -e SC1037,SC2316 src/app/xmpp.sh src/app/bot.sh src/lib/_xmpp.sh src/simple/*_simple.sh src/smart_restart.sh
+      - run: shellcheck -x tests/*.sh
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: ["bash", "busybox sh"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends busybox
+      - run: tests/run.sh
+        env:
+          TEST_SHELL: ${{ matrix.shell }}
