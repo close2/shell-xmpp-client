@@ -10,7 +10,8 @@
 # interact by providing the following functions:
 #
 # message_received
-# xmpp_control_mode which is entered whenever the control_mode_char (\a) is sent to the loop-fifo
+# xmpp_control_mode which is entered whenever the control_mode_char (\a) followed by '>' is sent
+#   to the loop-fifo (with a single write)
 #   in xmpp_control_mode
 # send_msg to body
 # set_status status_text
@@ -32,7 +33,7 @@ _xmpp_default_ncat() {
 
 # _xmpp
 #   processes the incoming stream.
-#   If it receives an \a character interrupts and switches to control-mode by calling xmpp_control_mode function
+#   If it receives an \a character followed by '>' interrupts and switches to control-mode by calling xmpp_control_mode function
 #   In control mode _xmpp should never block and control!
 #
 _xmpp() {
@@ -44,7 +45,8 @@ _xmpp() {
 
 	IFS="$nl"
 
-	# this is the character which must be inserted in the loop fifo in order to enter control_mode
+	# this is the character which must be inserted in the loop fifo in order to enter control_mode.
+	# It has to be followed by '>', because we always read until the next '>'.
 	local control_mode_char="$(printf '\a')"
 
 	# commands we send to the xmpp server:
@@ -92,45 +94,32 @@ _xmpp() {
 	local result=""
 	_xmpp_read() {
 		result=
-		local ifs_backup="$IFS"
-		IFS=
-	
-		local char_in=
+		local chunk=
 
 		[ "$autoEnterControlMode" = "" ] || xmpp_control_mode "$autoEnterControlMode"
 
-		while true
+		# reading single characters is much slower: strings are copied for every character
+		while IFS= read -r -d '>' chunk
 		do
-			if ! read -r -n1 char_in
-			then
-				debug "Didn't read anything.  Loop fifo apparently 'dead'."
-				IFS="$ifs_backup"
-				return 101
-			fi
-	
-			if [ "$char_in" = "$control_mode_char" ]
-			then
-				autoEnterControlMode=
-				if ! xmpp_control_mode
-				then
-					debug "xmpp_control_mode told us to disconnect, returning with 100"
-					IFS="$ifs_backup"
-					return 100
-				fi
-				continue
-			fi
-
-			
-			[ -z "$char_in" ] && char_in="$nl" # read \n
-
-			result="$result$char_in"
-
-			if [ "$char_in" = '>' ]
-			then
-				IFS="$ifs_backup"
-				return 0
-			fi
+			case "$chunk" in
+				*"$control_mode_char")
+					# could be in the middle of a tag or text, keep what we already have
+					result="$result${chunk%"$control_mode_char"}"
+					autoEnterControlMode=
+					if ! xmpp_control_mode
+					then
+						debug "xmpp_control_mode told us to disconnect, returning with 100"
+						return 100
+					fi
+					;;
+				*)
+					result="$result$chunk>"
+					return 0
+					;;
+			esac
 		done
+		debug "Didn't read anything.  Loop fifo apparently 'dead'."
+		return 101
 	}
 
 	# The stanza (a direct child of the stream) which is currently received.

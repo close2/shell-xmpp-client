@@ -270,7 +270,7 @@ debug "Called with: $calledWith"
 
 # _xmpp
 #   processes the incoming stream.
-#   If it receives an \a character interrupts and switches to control-mode
+#   If it receives an \a character followed by '>' interrupts and switches to control-mode
 #   i.e. reads from control fifo, acts on command and then continues to process
 #   normal xmpp stream.
 #   In control mode _xmpp should never block and control
@@ -282,7 +282,7 @@ debug "Called with: $calledWith"
 #     used to inform _xmpp that a new command is waiting on the control_fifo.
 #   fifo_control:
 #     by writing 'message\nto\nthis\nis a multi-line message\n.\n' into this pipe and
-#     then sending a \a into the loop fifo _xmpp switches from message processing
+#     then sending a \a> into the loop fifo _xmpp switches from message processing
 #     to control mode where it processes the command.
 #     Every entity which might be longer than one line has to end with '.\n' (which will
 #     be discarded.  '..' on the beginning of a line will be replaced with '.'.
@@ -514,7 +514,8 @@ _start() {
 
 switchToControlMode() {
 	debug "Sending control_mode_char to fifo_loop"
-	printf '%s' "$control_mode_char" > "$fifo_loop"
+	# _xmpp always reads until the next '>'
+	printf '%s>' "$control_mode_char" > "$fifo_loop"
 }
 
 

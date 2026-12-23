@@ -41,8 +41,8 @@ _XMPP="$(dirname "$0")/_xmpp.sh"
 
 	if [ "$controlModeEvery" -gt 0 ]
 	then
-		# enter control mode every 10 seconds by sending the control_mode_char (\a)
-	        (while true; do sleep $controlModeEvery; printf '\a' >&3; done) &
+		# enter control mode every 10 seconds by sending the control_mode_char (\a) and '>'
+	        (while true; do sleep $controlModeEvery; printf '\a>' >&3; done) &
 	        trap "kill $!" EXIT
 	fi
 
