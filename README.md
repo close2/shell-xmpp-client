@@ -34,13 +34,12 @@ Then connect, send and receive messages:
 
 ```sh
 eval "$(src/app/xmpp.sh --connect --jid bot@example.org --pass-file pass)"
-sleep 5                         # wait for the login
 src/app/xmpp.sh --msg you@example.org "hi there"
 src/app/xmpp.sh --next-msg      # waits for the next message, the first line is the sender
 src/app/xmpp.sh --disconnect
 ```
 
-`--connect` returns before the login has finished.  A message which is sent too early gets lost, although `--msg` doesn't report an error.
+`--connect` waits until the login has finished.  If it fails, it prints the reason and exits with code 4.
 
 `src/app/xmpp.sh --help` lists all commands and options.  [Session.md](Session.md) shows a complete session.
 
@@ -79,7 +78,8 @@ If you notice some weird behaviour, please enable debugging with `--debug-file f
 * The default server is no longer `talk.google.com`, but the domain of your jid.
 * Replace `--ssl` with `--ssl-verify` in your own `--ncat` commands.
 * The example bots only obey "disconnect" from `OWNER`.
-* Commands fail with exit code 4 if there is no connection.  A loop around `--next-msg` should check this.
+* `--connect` waits for the login and fails with exit code 4 if it isn't successful.
+* All other commands fail with exit code 4 if there is no connection.  A loop around `--next-msg` should check this.
 * Errors and the prompts of `--generate-password` are written to stderr.
 * If you write to the loop fifo yourself, send `\a>` instead of `\a` to enter control mode.
 * Busybox older than 1.28 is not supported.
