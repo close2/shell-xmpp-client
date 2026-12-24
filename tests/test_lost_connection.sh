@@ -44,14 +44,18 @@ wait_for sent_contains '<presence/>' || fail "login did not finish"
 inject '</stream:stream>'
 exits_after "the server closed the stream"
 
-new_connection '<stream:stream id="1"><stream:features/><failure><not-authorized/></failure>' 2> "$work/stderr"
-exits_after "a failed authentication"
+# login_fails description greeting
+login_fails() {
+	new_connection "$2" 2> "$work/stderr"
+	assert_eq "--connect fails after $1" 4 $?
+	assert_eq "removes its fifos after $1" "" "$(ls "$TMPDIR")"
+}
+
+export TMPDIR="$work/tmp"
+mkdir "$TMPDIR"
+login_fails "a failed authentication" '<stream:stream id="1"><stream:features/><failure><not-authorized/></failure>'
 assert_contains "reports the failed authentication" "authentication failed" "$(cat "$work/stderr")"
-
-new_connection '<stream:stream id="1"><stream:error><host-unknown/></stream:error>' 2> "$work/stderr"
-exits_after "a stream error"
-
-new_connection '<stream:stream id="1"><stream:features/><success/><stream:stream id="2"><stream:features/><iq type="error" id="bind1"/>' 2> "$work/stderr"
-exits_after "a failed bind"
+login_fails "a stream error" '<stream:stream id="1"><stream:error><host-unknown/></stream:error>'
+login_fails "a failed bind" '<stream:stream id="1"><stream:features/><success/><stream:stream id="2"><stream:features/><iq type="error" id="bind1"/>'
 
 finish

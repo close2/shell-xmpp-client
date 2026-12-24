@@ -98,6 +98,7 @@ printUsage() {
 	echo "* Start connection:"
 	echo "	$0 --$cmd_connect --$arg_jid jid [--$arg_resource console] {--$arg_pass password | --$arg_pass_file file} [--$arg_ncat \"ncat --ssl-verify example.org 5223\"]"
 	echo "	Example: $0 --$cmd_connect --$arg_jid bot@gmail.com --$arg_pass_file ~/.gmail_password"
+	echo "	  Waits until the login has finished.  The exit code is 4 if it failed"
 	echo "	  Other local users can see --$arg_pass in the process list, prefer --$arg_pass_file"
 	echo "	  Possible optional arguments:"
 	echo "	    --$arg_ncat: command which connects to the server.  Default is port 5223 of the jid's domain."
@@ -465,8 +466,20 @@ xmpp_control_mode() {
 	return 0;
 }
 
+# tell --connect that commands are possible now
+xmpp_logged_in() {
+	_xmpp_reply_p "OK" "nl" > "$fifo_reply"
+}
+
 ### INSERT _XMPP LIB HERE ###
 . "$_XMPP"
+
+# without flock commands must not be used at the same time
+command -v flock > /dev/null 2>&1 || flock() { return 0; }
+
+end_command() {
+	exec 7<&-
+}
 
 _start() {
 	local jid="$1"
@@ -509,17 +522,40 @@ _start() {
 		fi
 	}
 
+	# Nobody may send a command before the login has finished: hold the lock of begin_command.
+	exec 7<>"$fifo_loop"
+	flock 7
+	# If the client exits it closes the last descriptor for writing and we get an end of file.
+	# (Open for reading and writing first, because this doesn't wait for anybody.)
+	exec 9<>"$fifo_reply"
+	exec 6<"$fifo_reply"
+
 	# this goes into background and will stay alive
 	(
 		exec 3<>"$fifo_loop"
 		exec 5>"$fifo_loop"
 		exec 8<>"$fifo_messages"
-		exec 9<>"$fifo_reply"
 
 		trap on_exit EXIT
 		_xmpp_run
-	) >/dev/null &
+	) >/dev/null 6<&- 7>&- &
 	# disconnect stdout so that command substitution does not block
+	local client=$!
+	exec 9>&-
+
+	# don't leave a client behind which nobody knows
+	trap 'printf "</stream:stream>" >&7; exit 1' INT TERM
+	local answer=
+	if ! read -r answer <&6
+	then
+		# it still has to remove the fifos
+		wait "$client"
+		echo "$0: login failed" >&2
+		exit 4
+	fi
+	trap - INT TERM
+	exec 6<&-
+	end_command
 
 	if [ "$output_eval" = "t" ]
 	then
@@ -592,19 +628,12 @@ check_connection() {
 	fi
 }
 
-# without flock commands must not be used at the same time
-command -v flock > /dev/null 2>&1 || flock() { return 0; }
-
 # wait until no other command uses the fifos
 begin_command() {
 	exec 7<>"$fifo_loop"
 	flock 7
 	# the connection might have been closed while we were waiting
 	check_connection
-}
-
-end_command() {
-	exec 7<&-
 }
 
 case "$cmd" in

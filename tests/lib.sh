@@ -100,12 +100,12 @@ sent_contains() {
 	return 1
 }
 
-# connect greeting [connect arguments...]
+# connect greeting [connect arguments...]; returns the exit code of --connect
 connect() {
 	printf '%s' "$1" > "$work/greeting"
 	shift
 	connect_output=$(xmpp --connect --jid bot@example.org --pass c2VjcmV0 \
-		--ncat "sh '$tests_dir/fake_server.sh' '$work'" "$@")
+		--ncat "sh '$tests_dir/fake_server.sh' '$work'" "$@") || return
 	eval "$connect_output"
 }
 

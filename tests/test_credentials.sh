@@ -17,9 +17,12 @@ assert_not_contains "debug file does not contain the password" 'c2VjcmV0' "$(cat
 assert_eq "debug file is private" "-rw-------" "$(ls -l "$work/debug" | cut -c1-10)"
 
 # multi-line arguments must not break out of the comments: the output is passed to eval
-output=$(unset XMPP_SOCKET_LOOP XMPP_SOCKET_CTRL XMPP_SOCKET_REPLY
-	xmpp --connect --jid 'x
-echo injected' --pass x --ncat true)
+xmpp --disconnect
+wait_for test ! -e "$XMPP_SOCKET_LOOP"
+unset XMPP_SOCKET_LOOP XMPP_SOCKET_CTRL XMPP_SOCKET_REPLY
+output=$(xmpp --connect --jid 'x
+echo injected' --pass x --ncat "sh '$tests_dir/fake_server.sh' '$work'")
+assert_contains "accepts arguments with several lines" "echo injected" "$output"
 assert_eq "output consists of variables and comments" "" \
 	"$(printf '%s\n' "$output" | grep -v -e '^#' -e '^XMPP_SOCKET_CTRL=')"
 

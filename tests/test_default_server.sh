@@ -15,7 +15,9 @@ PATH="$work/bin:$PATH"
 # connects jid; prints the arguments of ncat
 arguments_for() {
 	rm -f "$work/ncat_arguments"
-	xmpp --connect --jid "$1" --pass x > /dev/null 2>&1 || return 1
+	xmpp --connect --jid "$1" --pass x > /dev/null 2>&1
+	# the login fails (4), because our ncat isn't connected to a server
+	[ $? -eq 4 ] || return 1
 	wait_for test -s "$work/ncat_arguments"
 	cat "$work/ncat_arguments"
 }
