@@ -37,9 +37,7 @@ assert_contains "reports it" "doesn't answer" "$(cat "$work/stderr")"
 
 unset XMPP_SOCKET_LOOP XMPP_SOCKET_CTRL XMPP_SOCKET_REPLY
 connect "" --keep-alive 1 2> "$work/stderr"
-wait_for has_exited
-has_exited
-assert_eq "exits if the server is silent during login" 0 $?
+assert_eq "--connect fails if the server is silent during login" 4 $?
 assert_not_contains "sends no pings during login" "ping" "$(sent)"
 
 unset XMPP_SOCKET_LOOP XMPP_SOCKET_CTRL XMPP_SOCKET_REPLY

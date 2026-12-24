@@ -14,7 +14,8 @@
 # message_received
 # xmpp_control_mode which is entered whenever the control_mode_char (\a) followed by '>' is sent
 #   to the loop-fifo (with a single write)
-#   in xmpp_control_mode
+#   in xmpp_control_mode.  Isn't called before the login has finished
+# xmpp_logged_in (optional) is called once, when the login has finished
 # send_msg to body
 # set_status status_text
 # disconnect
@@ -137,6 +138,8 @@ _xmpp() {
 	# (A background process triggers this and not »read -t«, which in ash discards what was already
 	# read.  The time is needed because intervals queue up while we are busy.)
 	local logged_in=
+	# how often we have to enter control mode after the login
+	local control_mode_waiting=0
 	local waiting_since=
 	_xmpp_keep_alive() {
 		local now=$(date +%s)
@@ -170,7 +173,11 @@ _xmpp() {
 				*"$control_mode_char")
 					# could be in the middle of a tag or text, keep what we already have
 					result="$result${chunk%"$control_mode_char"}"
-					if ! xmpp_control_mode
+					# the server discards everything we send before the login has finished
+					if [ -z "$logged_in" ]
+					then
+						control_mode_waiting=$((control_mode_waiting + 1))
+					elif ! xmpp_control_mode
 					then
 						debug "xmpp_control_mode told us to disconnect, returning with 100"
 						return 100
@@ -534,6 +541,15 @@ _xmpp() {
 	
 	_xmpp_p "$stream_presence"
 	logged_in=t
+	if type xmpp_logged_in > /dev/null 2>&1
+	then
+		xmpp_logged_in
+	fi
+	while [ "$control_mode_waiting" -gt 0 ]
+	do
+		control_mode_waiting=$((control_mode_waiting - 1))
+		xmpp_control_mode || disconnect 100
+	done
 
 	_process_input
 	disconnect 2
